@@ -365,6 +365,6 @@ Copyright © 2026 Priyanshu Sharan. **All rights reserved.** The app is free to 
 
 <div align="center">
 
-Made with ❤️ by Priyanshu and a lot of `socket.emit()` calls
+Made with ❤️ by Priyanshu
 
 </div>
