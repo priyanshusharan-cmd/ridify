@@ -492,6 +492,6 @@ Copyright © 2026 Priyanshu Sharan. **All rights reserved.** The app is free to 
 
 <div align="center">
 
-Made with ❤️ by Priyanshu
+Crafted with ❤️ by Priyanshu Sharan
 
 </div>
