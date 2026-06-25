@@ -547,4 +547,8 @@ Copyright © 2026 Priyanshu Sharan. **All rights reserved.** The app is free to 
 
 Crafted with ❤️ by Priyanshu Sharan
 
+<br/>
+
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-%230077B5.svg?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/priyanshusharan/)
+
 </div>
