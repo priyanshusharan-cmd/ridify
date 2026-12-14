@@ -66,11 +66,14 @@ void main() {
     expect(find.text('Start'), findsOneWidget);
     expect(find.textContaining('Live location is off'), findsOneWidget);
     expect(find.text('Prerit'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Chat'), 250);
+    expect(find.text('Chat'), findsOneWidget);
   });
 
   testWidgets('passenger pre-start panel shows only their own pickup and drop', (tester) async {
     await tester.pumpWidget(_panel(isDriver: false, fullScreen: true));
     expect(find.byType(DraggableScrollableSheet), findsNothing);
+    expect(find.text('Chat'), findsOneWidget);
     expect(find.text('YOUR PICKUP'), findsOneWidget);
     expect(find.text('Jayanagar, Bengaluru'), findsOneWidget);
     expect(find.text('Banashankari, Bengaluru'), findsNothing);
