@@ -177,4 +177,26 @@ class AdminService {
     }
   }
 
+  // ── Sign-up Domain Allow-list ───────────────────────────────────────────
+  // Returns {"enabled": bool, "domains": [String]}. Only gates NEW sign-ups.
+
+  static Future<Map<String, dynamic>> getSignupDomains() async {
+    final response = await ApiClient.get('/api/admin/settings/signup-domains');
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body);
+    }
+    throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to fetch sign-up domains.');
+  }
+
+  static Future<Map<String, dynamic>> updateSignupDomains({bool? enabled, List<String>? domains}) async {
+    final body = <String, dynamic>{};
+    if (enabled != null) body['enabled'] = enabled;
+    if (domains != null) body['domains'] = domains;
+    final response = await ApiClient.patch('/api/admin/settings/signup-domains', body);
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body);
+    }
+    throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to update sign-up domains.');
+  }
+
 }

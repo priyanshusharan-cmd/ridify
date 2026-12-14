@@ -6,6 +6,7 @@ const { isValidEmail, MAX_FIELD_LENGTH } = require('../utils/validators');
 const { signAccessToken, signRefreshToken } = require('../utils/jwt');
 const { sendOtpEmail } = require('../utils/emailjs');
 const { generateOtp } = require('../utils/otpGenerator');
+const { getSignupDomainPolicy, isEmailAllowedBy, domainRejectionMessage } = require('../utils/signupDomains');
 
 const BCRYPT_ROUNDS = parseInt(process.env.BCRYPT_ROUNDS) || 12;
 const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
@@ -28,11 +29,10 @@ const requestSignupOtp = async (req, res) => {
       return res.status(400).json({ error: 'Invalid email format.' });
     }
 
-    const allowedDomain = process.env.ALLOWED_EMAIL_DOMAIN;
-    if (allowedDomain && allowedDomain.trim() !== '') {
-      if (!email.endsWith(`@${allowedDomain.trim().toLowerCase()}`)) {
-        return res.status(403).json({ error: `Only emails from @${allowedDomain} are allowed.` });
-      }
+    // Admin-managed sign-up domain allow-list (new accounts only).
+    const domainPolicy = await getSignupDomainPolicy();
+    if (!isEmailAllowedBy(domainPolicy, email)) {
+      return res.status(403).json({ error: domainRejectionMessage(domainPolicy), code: 'DOMAIN_NOT_ALLOWED' });
     }
 
     const existingUser = await User.findOne({ email });
@@ -93,11 +93,10 @@ const register = async (req, res) => {
       return res.status(400).json({ error: 'Invalid email format.' });
     }
 
-    const allowedDomain = process.env.ALLOWED_EMAIL_DOMAIN;
-    if (allowedDomain && allowedDomain.trim() !== '') {
-      if (!email.endsWith(`@${allowedDomain.trim().toLowerCase()}`)) {
-        return res.status(403).json({ error: `Only emails from @${allowedDomain} are allowed.` });
-      }
+    // Admin-managed sign-up domain allow-list (new accounts only).
+    const domainPolicy = await getSignupDomainPolicy();
+    if (!isEmailAllowedBy(domainPolicy, email)) {
+      return res.status(403).json({ error: domainRejectionMessage(domainPolicy), code: 'DOMAIN_NOT_ALLOWED' });
     }
 
     const existingUser = await User.findOne({ email });

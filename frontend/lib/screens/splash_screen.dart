@@ -154,9 +154,8 @@ class _SplashScreenState extends State<SplashScreen>
           curve: const Cubic(0.25, 0.0, 0.15, 1.0),
         ),
       );
-
-      _computeLetterPositions();
     }
+    _computeLetterPositions();
 
     // ── CHANGE: Animation start is now gated by _startAnimationWhenReady()
     // instead of being fired unconditionally. This prevents the controller
@@ -167,10 +166,13 @@ class _SplashScreenState extends State<SplashScreen>
   void _computeLetterPositions() {
     final painter = TextPainter(
       text: TextSpan(text: _appName, style: _ridifyStyle(context)),
+      textScaler: MediaQuery.textScalerOf(context),
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: double.infinity);
 
-    _textWidth = painter.width;
+    // Keep letter reveals aligned with the logo when wide fonts scale down.
+    final scale = painter.width > _screenWidth ? _screenWidth / painter.width : 1.0;
+    _textWidth = painter.width * scale;
 
     final double textLeftEdge = (_screenWidth - _textWidth) / 2.0;
 
@@ -180,8 +182,9 @@ class _SplashScreenState extends State<SplashScreen>
         TextPosition(offset: i),
         Rect.zero,
       );
-      _letterScreenX.add(textLeftEdge + caretOffset.dx);
+      _letterScreenX.add(textLeftEdge + caretOffset.dx * scale);
     }
+    painter.dispose();
   }
 
   double get _bonnetScreenX =>
@@ -355,16 +358,19 @@ class _SplashScreenState extends State<SplashScreen>
                 top: textTop,
                 left: 0,
                 right: 0,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (int i = 0; i < _appName.length; i++)
-                      Opacity(
-                        opacity: _opacityFor(i),
-                        child: Text(_appName[i], style: _ridifyStyle(context)),
-                      ),
-                  ],
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (int i = 0; i < _appName.length; i++)
+                        Opacity(
+                          opacity: _opacityFor(i),
+                          child: Text(_appName[i], style: _ridifyStyle(context)),
+                        ),
+                    ],
+                  ),
                 ),
               ),
 

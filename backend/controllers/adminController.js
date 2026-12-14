@@ -621,6 +621,79 @@ const listPendingVerifications = async (req, res) => {
   }
 };
 
+// ── Sign-up Domain Allow-list ───────────────────────────────────────────────
+// Only gates NEW sign-ups (signup OTP + register). Existing accounts, logins
+// and admin-created users are never affected.
+const AppSettings = require('../models/appSettings');
+const { MAX_DOMAINS, normalizeDomain } = require('../utils/signupDomains');
+
+function serializeDomainSettings(s) {
+  if (!s) {
+    const domain = normalizeDomain(process.env.ALLOWED_EMAIL_DOMAIN);
+    return { enabled: !!domain, domains: domain ? [domain] : [] };
+  }
+  return {
+    enabled: !!(s && s.signupDomainRestrictionEnabled),
+    domains: (s && s.allowedSignupDomains) || [],
+  };
+}
+
+const getSignupDomains = async (req, res) => {
+  try {
+    const s = await AppSettings.findOne({ key: 'global' }).lean();
+    res.json(serializeDomainSettings(s));
+  } catch (err) {
+    logger.error('Admin getSignupDomains error:', err.message);
+    res.status(500).json({ error: 'Server error fetching sign-up domains.' });
+  }
+};
+
+const updateSignupDomains = async (req, res) => {
+  try {
+    const { enabled, domains } = req.body || {};
+    const update = {};
+
+    if (enabled !== undefined) {
+      if (typeof enabled !== 'boolean') {
+        return res.status(400).json({ error: '"enabled" must be true or false.' });
+      }
+      update.signupDomainRestrictionEnabled = enabled;
+    }
+
+    if (domains !== undefined) {
+      if (!Array.isArray(domains) || domains.length > MAX_DOMAINS) {
+        return res.status(400).json({ error: `"domains" must be a list of at most ${MAX_DOMAINS} domains.` });
+      }
+      const clean = [];
+      for (const raw of domains) {
+        const d = normalizeDomain(raw);
+        if (!d) return res.status(400).json({ error: `"${String(raw).slice(0, 100)}" is not a valid domain.` });
+        if (!clean.includes(d)) clean.push(d);
+      }
+      update.allowedSignupDomains = clean;
+    }
+
+    if (Object.keys(update).length === 0) {
+      return res.status(400).json({ error: 'Nothing to update.' });
+    }
+
+    const initial = serializeDomainSettings(null);
+    const defaults = {};
+    if (enabled === undefined) defaults.signupDomainRestrictionEnabled = initial.enabled;
+    if (domains === undefined) defaults.allowedSignupDomains = initial.domains;
+    const s = await AppSettings.findOneAndUpdate(
+      { key: 'global' },
+      { $set: update, $setOnInsert: defaults },
+      { returnDocument: 'after', upsert: true, lean: true }
+    );
+    logger.info(`Admin ${req.user && req.user.email} updated sign-up domains: enabled=${s.signupDomainRestrictionEnabled} domains=${(s.allowedSignupDomains || []).join(',')}`);
+    res.json(serializeDomainSettings(s));
+  } catch (err) {
+    logger.error('Admin updateSignupDomains error:', err.message);
+    res.status(500).json({ error: 'Server error updating sign-up domains.' });
+  }
+};
+
 module.exports = {
   listUsers,
   getUserById,
@@ -638,5 +711,7 @@ module.exports = {
   verifyDocuments,
   rejectVerification,
   listPendingVerifications,
-  wipeAllRides
+  wipeAllRides,
+  getSignupDomains,
+  updateSignupDomains
 };

@@ -274,6 +274,13 @@ class _DashboardTabState extends State<_DashboardTab> with AutomaticKeepAliveCli
             
             const SizedBox(height: 24),
 
+            // ── Sign-up Domains ────────────────────────────────────────
+            _SectionHeader(title: 'Sign-up Domains'),
+            const SizedBox(height: 12),
+            const _SignupDomainsCard(),
+
+            const SizedBox(height: 24),
+
             // ── System Actions ─────────────────────────────────────────
             _SectionHeader(title: 'System Actions'),
             const SizedBox(height: 12),
@@ -1799,6 +1806,255 @@ class _RidesTabState extends State<_RidesTab> with AutomaticKeepAliveClientMixin
               ),
           ],
         ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  SIGN-UP DOMAIN ALLOW-LIST
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/// Lets an admin restrict NEW sign-ups to a list of email domains.
+/// Toggle off, or an empty list, means every domain can sign up.
+/// Existing accounts are never affected.
+class _SignupDomainsCard extends StatefulWidget {
+  const _SignupDomainsCard();
+
+  @override
+  State<_SignupDomainsCard> createState() => _SignupDomainsCardState();
+}
+
+class _SignupDomainsCardState extends State<_SignupDomainsCard> {
+  static final _domainRe = RegExp(r'^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$');
+
+  final _controller = TextEditingController();
+  bool _enabled = false;
+  List<String> _domains = [];
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() { _loading = true; _error = null; });
+    try {
+      final data = await AdminService.getSignupDomains();
+      if (!mounted) return;
+      setState(() {
+        _enabled = data['enabled'] == true;
+        _domains = List<String>.from(data['domains'] ?? const []);
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) setState(() { _error = e.toString().replaceAll('Exception: ', ''); _loading = false; });
+    }
+  }
+
+  /// Saves and adopts the server's normalized copy; rolls back on failure.
+  Future<void> _save({bool? enabled, List<String>? domains}) async {
+    final prevEnabled = _enabled;
+    final prevDomains = List<String>.from(_domains);
+    setState(() {
+      _saving = true;
+      if (enabled != null) _enabled = enabled;
+      if (domains != null) _domains = domains;
+    });
+    try {
+      final data = await AdminService.updateSignupDomains(enabled: enabled, domains: domains);
+      if (!mounted) return;
+      setState(() {
+        _enabled = data['enabled'] == true;
+        _domains = List<String>.from(data['domains'] ?? const []);
+        _saving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { _enabled = prevEnabled; _domains = prevDomains; _saving = false; });
+      SnackbarUtil.show(context, e.toString().replaceAll('Exception: ', ''), backgroundColor: Colors.red);
+    }
+  }
+
+  /// Accepts "bmsc.ac.in", "@bmsc.ac.in" or "someone@bmsc.ac.in".
+  String? _normalize(String input) {
+    var d = input.trim().toLowerCase();
+    if (d.contains('@')) d = d.substring(d.lastIndexOf('@') + 1);
+    while (d.endsWith('.')) {
+      d = d.substring(0, d.length - 1);
+    }
+    return _domainRe.hasMatch(d) ? d : null;
+  }
+
+  void _add() {
+    final raw = _controller.text;
+    if (raw.trim().isEmpty) return;
+    final added = <String>[];
+    for (final part in raw.split(RegExp(r'[\s,;]+')).where((p) => p.isNotEmpty)) {
+      final d = _normalize(part);
+      if (d == null) {
+        SnackbarUtil.show(context, '"$part" is not a valid domain.', backgroundColor: Colors.red);
+        return;
+      }
+      if (!_domains.contains(d) && !added.contains(d)) added.add(d);
+    }
+    _controller.clear();
+    if (added.isEmpty) return;
+    _save(domains: [..._domains, ...added]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final textColor = Theme.of(context).textTheme.bodyLarge?.color;
+    final muted = isDark ? Colors.white54 : Colors.black54;
+    final cardColor = isDark ? const Color(0xFF1E1E1E) : Colors.white;
+
+    if (_loading) {
+      return Container(
+        height: 90,
+        decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(16)),
+        child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
+    if (_error != null) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          children: [
+            const Icon(Icons.error_outline, color: Colors.red),
+            const SizedBox(width: 12),
+            Expanded(child: Text(_error!, style: const TextStyle(color: Colors.red))),
+            TextButton(onPressed: _load, child: const Text('Retry')),
+          ],
+        ),
+      );
+    }
+
+    final restricting = _enabled && _domains.isNotEmpty;
+    final String statusText;
+    final Color statusColor;
+    if (!_enabled) {
+      statusText = 'Off — anyone can sign up with any email.';
+      statusColor = muted;
+    } else if (_domains.isEmpty) {
+      statusText = 'Add a domain to start restricting new sign-ups. Until then, anyone can register.';
+      statusColor = isDark ? Colors.amber.shade200 : Colors.brown.shade700;
+    } else {
+      statusText = 'Only new sign-ups from these domains are allowed. Existing accounts can still log in.';
+      statusColor = isDark ? Colors.greenAccent.shade100 : Colors.green.shade800;
+    }
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: restricting ? Colors.amber.withAlpha(140) : (isDark ? Colors.white12 : Colors.black12),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.alternate_email, color: restricting ? Colors.amber : muted),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Restrict new sign-ups',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: textColor),
+                ),
+              ),
+              if (_saving)
+                const Padding(
+                  padding: EdgeInsets.only(right: 8),
+                  child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                ),
+              Switch.adaptive(
+                value: _enabled,
+                activeThumbColor: Colors.amber,
+                onChanged: _saving ? null : (v) => _save(enabled: v),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Text(statusText, style: TextStyle(fontSize: 12.5, color: statusColor)),
+          ),
+          const SizedBox(height: 14),
+          if (_domains.isEmpty)
+            Text('No domains added yet.', style: TextStyle(fontSize: 13, color: muted))
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _domains.map((d) => InputChip(
+                label: Text('@$d', overflow: TextOverflow.ellipsis),
+                labelStyle: TextStyle(
+                  color: _enabled ? textColor : muted,
+                  fontWeight: FontWeight.w500,
+                ),
+                backgroundColor: isDark ? Colors.white10 : Colors.black.withAlpha(10),
+                side: BorderSide(color: _enabled ? Colors.amber.withAlpha(120) : Colors.transparent),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                deleteIcon: const Icon(Icons.close, size: 16),
+                onDeleted: _saving ? null : () => _save(domains: _domains.where((x) => x != d).toList()),
+              )).toList(),
+            ),
+          const SizedBox(height: 14),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _controller,
+                    enabled: !_saving,
+                    keyboardType: TextInputType.emailAddress,
+                    autocorrect: false,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _add(),
+                    style: TextStyle(color: textColor),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'e.g. bmsc.ac.in',
+                      hintStyle: TextStyle(color: muted),
+                      prefixIcon: Icon(Icons.domain, size: 20, color: muted),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  height: 44,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.amber,
+                      foregroundColor: Colors.black,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: _saving ? null : _add,
+                    child: const Text('Add', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
