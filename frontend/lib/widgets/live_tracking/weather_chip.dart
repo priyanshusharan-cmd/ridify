@@ -11,7 +11,7 @@ import '../../services/weather_service.dart';
 ///
 /// Shows an animated icon + temperature; tap to expand for condition,
 /// feels-like, wind and humidity. Fetches from Open-Meteo for [location],
-/// refreshing every 15 min or after moving more than 3 km.
+/// refreshing every 15 min or after moving more than 500 m.
 class WeatherChip extends StatefulWidget {
   final LatLng? location;
 
@@ -31,15 +31,16 @@ class WeatherChip extends StatefulWidget {
 
 class _WeatherChipState extends State<WeatherChip> with SingleTickerProviderStateMixin {
   static const _refreshEvery = Duration(minutes: 15);
-  static const _refetchDistanceM = 3000.0;
+  static const _refetchDistanceM = 500.0;
 
   late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(seconds: 6));
   WeatherNow? _weather;
   LatLng? _fetchedAt;
-  bool _fetching = false;
+  int _request = 0;
   DateTime? _retryAfter;
   bool _expanded = false;
   Timer? _timer;
+  Timer? _retry;
 
   @override
   void initState() {
@@ -66,23 +67,34 @@ class _WeatherChipState extends State<WeatherChip> with SingleTickerProviderStat
   @override
   void didUpdateWidget(covariant WeatherChip oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.location == oldWidget.location) return;
+    final last = _fetchedAt;
+    final next = widget.location;
+    if (last != null && next != null &&
+        const Distance().as(LengthUnit.Meter, last, next) < _refetchDistanceM) {
+      return;
+    }
+    _weather = null;
+    _fetchedAt = null;
+    _retryAfter = null;
     _maybeFetch();
   }
 
   Future<void> _maybeFetch({bool force = false}) async {
     final loc = widget.location;
-    if (loc == null || _fetching || widget.initialWeather != null) return;
+    if (loc == null || widget.initialWeather != null) return;
     if (_retryAfter?.isAfter(DateTime.now()) ?? false) return;
     if (!force && _fetchedAt != null &&
         const Distance().as(LengthUnit.Meter, _fetchedAt!, loc) < _refetchDistanceM) {
       return;
     }
-    _fetching = true;
+    final request = ++_request;
     final w = await WeatherService.fetch(loc.latitude, loc.longitude);
-    _fetching = false;
-    if (!mounted) return;
+    if (!mounted || request != _request || widget.location == null) return;
     if (w == null) {
       _retryAfter = DateTime.now().add(const Duration(minutes: 1));
+      _retry?.cancel();
+      _retry = Timer(const Duration(minutes: 1), () => _maybeFetch());
       return;
     }
     _retryAfter = null;
@@ -94,6 +106,7 @@ class _WeatherChipState extends State<WeatherChip> with SingleTickerProviderStat
 
   @override
   void dispose() {
+    _retry?.cancel();
     _timer?.cancel();
     _anim.dispose();
     super.dispose();
