@@ -83,6 +83,15 @@ void main() {
   testWidgets('after start the panel is a draggable sheet over the map', (tester) async {
     await tester.pumpWidget(_panel(isDriver: true, fullScreen: false));
     expect(find.byType(DraggableScrollableSheet), findsOneWidget);
+    final credit = find.text('© OpenStreetMap contributors');
+    final list = find.byType(ListView).first;
+    void checkGap() {
+      expect(tester.getTopLeft(list).dy - tester.getBottomRight(credit).dy, closeTo(4, 0.1));
+    }
+    checkGap();
+    await tester.drag(list, const Offset(0, -100));
+    await tester.pumpAndSettle();
+    checkGap();
     expect(find.textContaining('Live location is off'), findsNothing);
   });
 

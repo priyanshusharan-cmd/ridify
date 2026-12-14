@@ -1,3 +1,4 @@
+import '../themed_map_tile_layer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import '../../screens/chat_screen.dart';
@@ -105,13 +106,29 @@ class RideStatusPanel extends StatelessWidget {
           );
         }
 
-        return Container(
-          decoration: BoxDecoration(
-            color: panelBg,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-            boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 10)],
-          ),
-          child: _buildList(context, scrollController, isDark, panelText, panelSub),
+        // Paint the credit with the sheet so it follows every drag frame
+        // independently of the weather chip's size and loading state.
+        return Stack(
+          fit: StackFit.expand,
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: panelBg,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+                boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 10)],
+              ),
+              child: _buildList(context, scrollController, isDark, panelText, panelSub),
+            ),
+            const Positioned(
+              top: -2,
+              right: 8,
+              child: FractionalTranslation(
+                translation: Offset(0, -1),
+                child: MapAttribution(),
+              ),
+            ),
+          ],
         );
       },
     ),
