@@ -1209,8 +1209,21 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
             ValueListenableBuilder<double>(
               valueListenable: _sheetExtent,
               builder: (context, extent, child) => Stack(children: [
+                // The label paints outside the sheet's hit-test bounds.
                 Positioned(
-                  bottom: bounds.maxHeight * extent + 24,
+                  right: 8, bottom: bounds.maxHeight * extent + 2,
+                  child: Semantics(
+                    link: true,
+                    label: '© OpenStreetMap contributors',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => launchUrl(Uri.parse('https://www.openstreetmap.org/copyright')),
+                      child: const SizedBox(width: 100, height: 24),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  bottom: bounds.maxHeight * extent + 28,
                   left: 12, right: 12,
                   child: Align(
                     alignment: widget.isDriver ? Alignment.bottomLeft : Alignment.bottomRight,
