@@ -44,7 +44,7 @@ class MapAttribution extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
-          '© OpenStreetMap contributors',
+          'OpenStreetMap',
           style: TextStyle(fontSize: 10, color: isDark ? Colors.white : Colors.black87),
         ),
       ),
