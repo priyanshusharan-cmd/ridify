@@ -38,6 +38,22 @@ class LiveTrackingScreen extends StatefulWidget {
 }
 
 class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
+  final _weatherCenter = ValueNotifier<LatLng?>(null);
+  Timer? _weatherDebounce;
+
+  void _updateWeatherArea(MapCamera camera) {
+    _weatherDebounce?.cancel();
+    _weatherDebounce = Timer(const Duration(milliseconds: 650), () {
+      if (!mounted) return;
+      // The ride sheet obscures the lower part of the map.
+      final size = camera.nonRotatedSize;
+      if (size.x <= 0 || size.y <= 0) return;
+      _weatherCenter.value = camera.offsetToCrs(
+        Offset(size.x / 2, size.y * (1 - _sheetExtent.value) / 2),
+      );
+    });
+  }
+
   late final _sheetExtent = ValueNotifier<double>(widget.isDriver ? 0.32 : 0.25);
 
   String get myEmailLower => widget.myEmail.trim().toLowerCase();
@@ -939,6 +955,8 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
 
   @override
   void dispose() {
+    _weatherDebounce?.cancel();
+    _weatherCenter.dispose();
     _sheetExtent.dispose();
     _locationTimeoutTimer?.cancel();
     _routeTimer?.cancel();
@@ -1084,7 +1102,13 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                     ])
                   : CircularProgressIndicator(color: isDark ? Colors.white : Colors.black))
               : FlutterMap(
-                  mapController: mapController, options: MapOptions(initialCenter: center, initialZoom: 15.0),
+                  mapController: mapController,
+                  options: MapOptions(
+                    initialCenter: center,
+                    initialZoom: 15.0,
+                    onMapReady: () => _updateWeatherArea(mapController.camera),
+                    onPositionChanged: (camera, _) => _updateWeatherArea(camera),
+                  ),
                   children: [
                     const ThemedMapTileLayer(),
                     if (routePoints.isNotEmpty) PolylineLayer(polylines: [Polyline(points: routePoints, strokeWidth: 5.0, color: Colors.blueAccent)]),
@@ -1199,7 +1223,10 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                     runSpacing: 4,
                     textDirection: widget.isDriver ? TextDirection.ltr : TextDirection.rtl,
                     children: [
-                      WeatherChip(location: center),
+                      ValueListenableBuilder<LatLng?>(
+                        valueListenable: _weatherCenter,
+                        builder: (_, area, _) => WeatherChip(location: area),
+                      ),
                       const MapAttribution(),
                     ],
                   ),
@@ -1211,6 +1238,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
         NotificationListener<DraggableScrollableNotification>(
           onNotification: (event) {
             _sheetExtent.value = event.extent;
+            if (center != null) _updateWeatherArea(mapController.camera);
             return false;
           },
           child: panel,
