@@ -1,5 +1,3 @@
-import 'chat_screen.dart';
-import '../core/feature_flags.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter/foundation.dart';
 import '../core/user_provider.dart';
@@ -1239,20 +1237,6 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        actions: [
-          if (FeatureFlags.showChatButton && rideData != null)
-            IconButton(
-              tooltip: 'Ride chat',
-              icon: const Icon(Icons.chat_bubble_outline_rounded),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => ChatScreen(
-                  myName: widget.myName, myEmail: widget.myEmail,
-                  otherName: widget.isDriver ? 'Group' : widget.otherUserName,
-                  rideId: widget.rideId,
-                ),
-              )),
-            ),
-        ],
         backgroundColor: mapButtonBg,
         foregroundColor: mapButtonFg,
         iconTheme: IconThemeData(color: mapButtonFg),
