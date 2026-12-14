@@ -26,7 +26,8 @@ const OtpVerification = require('../models/OtpVerification');
 
 beforeAll(async () => {
   mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
+  // Supply Node OS directly because Jest runs CommonJS without VM module imports.
+  await mongoose.connect(mongo.getUri(), { runtimeAdapters: { os: require('node:os') } });
   app = express();
   app.use(express.json());
   app.use('/api/auth', require('../routes/auth'));
@@ -36,11 +37,11 @@ beforeAll(async () => {
   await User.create({ name: 'Old', email: 'old@yahoo.com', password: await bcrypt.hash('password123', 4), isVerified: true });
   const res = await request(app).post('/api/auth/login').send({ email: 'admin@gmail.com', password: 'password123' });
   adminToken = res.body.accessToken;
-});
+}, 120000); // First run may need to download the test database binary.
 
 afterAll(async () => {
   await mongoose.disconnect();
-  await mongo.stop();
+  await mongo?.stop();
 });
 
 beforeEach(async () => {
