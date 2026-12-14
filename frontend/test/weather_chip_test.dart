@@ -1,3 +1,6 @@
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ridify/services/weather_service.dart';
@@ -7,6 +10,29 @@ WeatherNow _w(int code, {bool day = true}) => WeatherNow(
     temperatureC: 26.6, feelsLikeC: 29.2, windKmh: 12.4, humidity: 61, code: code, isDay: day);
 
 void main() {
+  testWidgets('weather follows the viewed area and reuses nearby readings', (tester) async {
+    final queries = <String>[];
+    await http.runWithClient(() async {
+      Future<void> move(double lat) async {
+        await tester.pumpWidget(MaterialApp(home: Scaffold(
+          body: WeatherChip(location: LatLng(lat, 77.5)),
+        )));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await move(12.97);
+      expect(find.text('22°'), findsOneWidget);
+      await move(12.9701);
+      await move(28.61);
+      expect(queries, ['12.970', '28.610']);
+      expect(find.text('16°'), findsOneWidget);
+    }, () => MockClient((request) async {
+      queries.add(request.url.queryParameters['latitude']!);
+      final temp = queries.length == 1 ? 22 : 16;
+      return http.Response('{"current":{"temperature_2m":$temp,"weather_code":0}}', 200);
+    }));
+  });
+
   test('WMO codes map to weather kinds and labels', () {
     expect(_w(0).kind, WeatherKind.clear);
     expect(_w(0).label, 'Sunny');
