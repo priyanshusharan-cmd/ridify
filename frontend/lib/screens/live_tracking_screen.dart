@@ -1,3 +1,5 @@
+import 'chat_screen.dart';
+import '../core/feature_flags.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter/foundation.dart';
 import '../core/user_provider.dart';
@@ -36,6 +38,8 @@ class LiveTrackingScreen extends StatefulWidget {
 }
 
 class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
+  late final _sheetExtent = ValueNotifier<double>(widget.isDriver ? 0.32 : 0.25);
+
   String get myEmailLower => widget.myEmail.trim().toLowerCase();
   
   late io.Socket socket;
@@ -935,6 +939,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
 
   @override
   void dispose() {
+    _sheetExtent.dispose();
     _locationTimeoutTimer?.cancel();
     _routeTimer?.cancel();
     _backgroundSyncTimer?.cancel();
@@ -1114,8 +1119,6 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            WeatherChip(location: center),
-            const SizedBox(height: 10),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(child: Column(mainAxisSize: MainAxisSize.min, children: [
                 if (widget.isDriver) Builder(builder: (ctx) {
@@ -1164,10 +1167,10 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                         try { rotation = mapController.camera.rotation; } catch (_) {}
                         // Icons.explore points top-right (45 degrees). We subtract 45 degrees so it points UP when rotation is 0.
                         return Transform.rotate(
-                          angle: (-rotation - 45) * (math.pi / 180),
+                          angle: (rotation - 45) * (math.pi / 180),
                           child: Icon(
                             Icons.explore,
-                            color: rotation.abs() > 1 ? Colors.red : mapButtonFg,
+                            color: const Color(0xFFE53935),
                             size: 20,
                           ),
                         );
@@ -1179,16 +1182,58 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
             ]),
           ],
         )),
-        // Tile credits, just above the collapsed ride panel.
-        if (center != null) Positioned.fill(child: LayoutBuilder(builder: (ctx, c) => Stack(children: [
-          Positioned(right: 8, bottom: c.maxHeight * (widget.isDriver ? 0.32 : 0.25) + 6, child: const MapAttribution()),
-        ]))),
-        panel,
+        if (center != null) Positioned.fill(
+          child: LayoutBuilder(builder: (context, bounds) =>
+            ValueListenableBuilder<double>(
+              valueListenable: _sheetExtent,
+              builder: (context, extent, child) => Stack(children: [
+                Positioned(
+                  bottom: bounds.maxHeight * extent + 8,
+                  left: 12, right: 12,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.end,
+                    runAlignment: WrapAlignment.end,
+                    verticalDirection: VerticalDirection.up,
+                    spacing: 6,
+                    runSpacing: 4,
+                    textDirection: widget.isDriver ? TextDirection.ltr : TextDirection.rtl,
+                    children: [
+                      WeatherChip(location: center),
+                      const MapAttribution(),
+                    ],
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+        NotificationListener<DraggableScrollableNotification>(
+          onNotification: (event) {
+            _sheetExtent.value = event.extent;
+            return false;
+          },
+          child: panel,
+        ),
       ]),
     );
 
     return Scaffold(
       appBar: AppBar(
+        actions: [
+          if (FeatureFlags.showChatButton && rideData != null)
+            IconButton(
+              tooltip: 'Ride chat',
+              icon: const Icon(Icons.chat_bubble_outline_rounded),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => ChatScreen(
+                  myName: widget.myName, myEmail: widget.myEmail,
+                  otherName: widget.isDriver ? 'Group' : widget.otherUserName,
+                  rideId: widget.rideId,
+                ),
+              )),
+            ),
+        ],
         backgroundColor: mapButtonBg,
         foregroundColor: mapButtonFg,
         iconTheme: IconThemeData(color: mapButtonFg),
