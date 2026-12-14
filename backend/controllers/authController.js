@@ -55,6 +55,7 @@ const requestSignupOtp = async (req, res) => {
     if (existingOtp) {
       existingOtp.otp = otp;
       existingOtp.lastOtpSentAt = new Date();
+      existingOtp.createdAt = existingOtp.lastOtpSentAt; // Reset TTL if cleanup has not run yet.
       await existingOtp.save();
     } else {
       await OtpVerification.create({ email, otp });
@@ -62,6 +63,13 @@ const requestSignupOtp = async (req, res) => {
 
     res.json({ message: 'Signup OTP sent to your email.' });
   } catch (err) {
+    if (err.code === 'OTP_DELIVERY_UNAVAILABLE') {
+      logger.error(err.message);
+      return res.status(503).json({
+        code: err.code,
+        error: 'We couldn’t send your code. Email delivery is temporarily unavailable. Please try again later.'
+      });
+    }
     logger.error('Request Signup OTP Error:', err.message);
     res.status(500).json({ error: 'Server error while sending Signup OTP.' });
   }
@@ -253,6 +261,13 @@ const requestLoginOtp = async (req, res) => {
 
     res.json(GENERIC_RESPONSE);
   } catch (err) {
+    if (err.code === 'OTP_DELIVERY_UNAVAILABLE') {
+      logger.error(err.message);
+      return res.status(503).json({
+        code: err.code,
+        error: 'We couldn’t send your code. Email delivery is temporarily unavailable. Please try again later.'
+      });
+    }
     logger.error('Request Login OTP Error:', err.message);
     res.status(500).json({ error: 'Server error while sending Login OTP.' });
   }
