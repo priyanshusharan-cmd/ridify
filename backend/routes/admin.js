@@ -18,7 +18,9 @@ const {
   unbanUser,
   verifyDocuments,
   rejectVerification,
-  listPendingVerifications
+  listPendingVerifications,
+  getSignupDomains,
+  updateSignupDomains
 } = require('../controllers/adminController');
 
 const router = express.Router();
@@ -45,6 +47,10 @@ router.get('/rides/:id', getRideById);
 router.delete('/rides/:id', deleteRide);
 router.delete('/rides', wipeAllRides);
 router.patch('/rides/:id/cancel', forceCancelRide);
+
+// ── Sign-up Domain Allow-list ───────────────────────────────────────────────
+router.get('/settings/signup-domains', getSignupDomains);
+router.patch('/settings/signup-domains', updateSignupDomains);
 
 // ── Platform Stats ──────────────────────────────────────────────────────────
 router.get('/stats', getStats);
