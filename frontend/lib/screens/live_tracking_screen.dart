@@ -9,7 +9,6 @@ import '../core/socket_service.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter_map/flutter_map.dart';
-import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -21,6 +20,8 @@ import '../main.dart';
 import '../widgets/live_tracking/animated_marker.dart';
 import '../widgets/live_tracking/ride_status_panel.dart';
 import '../widgets/live_tracking/next_stop_header.dart';
+import '../widgets/live_tracking/weather_chip.dart';
+import '../widgets/themed_map_tile_layer.dart';
 
 class LiveTrackingScreen extends StatefulWidget {
   final bool isDriver;
@@ -1050,6 +1051,9 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     );
 
     final center = _mapCenter;
+    final mapButtonBg = isDark ? const Color(0xFF1E1E1E) : Colors.white;
+    final mapButtonFg = isDark ? Colors.white : Colors.black;
+    final mapButtonBorder = isDark ? Border.all(color: Colors.white24) : null;
 
     // Before the driver starts: full-screen ride panel, no map, no GPS.
     final Widget lobby = RefreshIndicator(
@@ -1077,7 +1081,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
               : FlutterMap(
                   mapController: mapController, options: MapOptions(initialCenter: center, initialZoom: 15.0),
                   children: [
-                    TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.example.ridify', tileProvider: CancellableNetworkTileProvider()),
+                    const ThemedMapTileLayer(),
                     if (routePoints.isNotEmpty) PolylineLayer(polylines: [Polyline(points: routePoints, strokeWidth: 5.0, color: Colors.blueAccent)]),
                     MarkerLayer(markers: [
                       ...passengerMarkers,
@@ -1106,72 +1110,90 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
             ),
           ),
         ),
-        // Locate button
-        Positioned(top: 20, right: 20, child: Column(mainAxisSize: MainAxisSize.min, children: [
-          GestureDetector(
-            onTap: _fitBounds,
-            child: Container(
-              width: 40, height: 40,
-              decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))]),
-              child: const Icon(Icons.my_location, color: Colors.black, size: 20),
-            )
-          ),
-          const SizedBox(height: 12),
-          // Compass button – rotates map to face north
-          if (center != null) GestureDetector(
-            onTap: () {
-              try {
-                mapController.rotate(0);
-              } catch (_) {}
-            },
-            child: Container(
-              width: 40, height: 40,
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))],
-              ),
-              child: StreamBuilder<MapEvent>(
-                stream: mapController.mapEventStream,
-                builder: (context, snapshot) {
-                  double rotation = 0;
-                  try { rotation = mapController.camera.rotation; } catch (_) {}
-                  // Icons.explore points top-right (45 degrees). We subtract 45 degrees so it points UP when rotation is 0.
-                  return Transform.rotate(
-                    angle: (-rotation - 45) * (math.pi / 180),
-                    child: Icon(
-                      Icons.explore,
-                      color: rotation.abs() > 1 ? Colors.red : Colors.black,
-                      size: 20,
+        Positioned(top: 16, left: 16, right: 16, child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            WeatherChip(location: center),
+            const SizedBox(height: 10),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (widget.isDriver) Builder(builder: (ctx) {
+                  final stopInfo = _getNextStopInfo();
+                  return NextStopHeader(
+                    stopInfo: stopInfo,
+                    isDark: isDark,
+                    onTap: () => _openInMaps(
+                      (stopInfo['lat'] as num?)?.toDouble(),
+                      (stopInfo['lng'] as num?)?.toDouble(),
+                      (stopInfo['address'] as String?) ?? '',
                     ),
                   );
-                },
-              ),
-            ),
-          ),
-        ])),
-        // Next Stop header with dynamic passenger name and address
-        if (widget.isDriver) Builder(builder: (ctx) {
-          final stopInfo = _getNextStopInfo();
-          return Positioned(top: 20, left: 20, right: 80, child: NextStopHeader(
-            stopInfo: stopInfo,
-            isDark: isDark,
-            onTap: () => _openInMaps(
-              (stopInfo['lat'] as num?)?.toDouble(),
-              (stopInfo['lng'] as num?)?.toDouble(),
-              (stopInfo['address'] as String?) ?? '',
-            ),
-          ));
-        }),
+                }),
+              ])),
+              const SizedBox(width: 12),
+              Column(mainAxisSize: MainAxisSize.min, children: [
+                GestureDetector(
+                  onTap: _fitBounds,
+                  child: Container(
+                    width: 40, height: 40,
+                    decoration: BoxDecoration(color: mapButtonBg, shape: BoxShape.circle, border: mapButtonBorder, boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))]),
+                    child: Icon(Icons.my_location, color: mapButtonFg, size: 20),
+                  )
+                ),
+                const SizedBox(height: 12),
+                // Compass button – rotates map to face north
+                if (center != null) GestureDetector(
+                  onTap: () {
+                    try {
+                      mapController.rotate(0);
+                    } catch (_) {}
+                  },
+                  child: Container(
+                    width: 40, height: 40,
+                    decoration: BoxDecoration(
+                      color: mapButtonBg,
+                      shape: BoxShape.circle,
+                      border: mapButtonBorder,
+                      boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))],
+                    ),
+                    child: StreamBuilder<MapEvent>(
+                      stream: mapController.mapEventStream,
+                      builder: (context, snapshot) {
+                        double rotation = 0;
+                        try { rotation = mapController.camera.rotation; } catch (_) {}
+                        // Icons.explore points top-right (45 degrees). We subtract 45 degrees so it points UP when rotation is 0.
+                        return Transform.rotate(
+                          angle: (-rotation - 45) * (math.pi / 180),
+                          child: Icon(
+                            Icons.explore,
+                            color: rotation.abs() > 1 ? Colors.red : mapButtonFg,
+                            size: 20,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                    ]),
+            ]),
+          ],
+        )),
+        // Tile credits, just above the collapsed ride panel.
+        if (center != null) Positioned.fill(child: LayoutBuilder(builder: (ctx, c) => Stack(children: [
+          Positioned(right: 8, bottom: c.maxHeight * (widget.isDriver ? 0.32 : 0.25) + 6, child: const MapAttribution()),
+        ]))),
         panel,
       ]),
     );
 
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: Colors.black,
-        title: Text(isStarted ? "Live Ride Map" : (widget.isDriver ? "Your Ride" : "Ride Confirmed"), style: const TextStyle(color: Colors.white)),
-        iconTheme: const IconThemeData(color: Colors.white),
+        backgroundColor: mapButtonBg,
+        foregroundColor: mapButtonFg,
+        iconTheme: IconThemeData(color: mapButtonFg),
+        title: Text(isStarted ? "Live Ride Map" : (widget.isDriver ? "Your Ride" : "Ride Confirmed"),
+          style: TextStyle(color: mapButtonFg, fontSize: 19, fontWeight: FontWeight.w600)),
       ),
       body: AnimatedSwitcher(
         duration: const Duration(milliseconds: 450),
@@ -1202,8 +1224,8 @@ class _LabeledPin extends StatelessWidget {
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3)]),
-        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.black)),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(6), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3)]),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.onSurface)),
       ),
       Icon(Icons.location_on, color: color, size: 34),
     ]);
