@@ -1,5 +1,11 @@
 const EMAILJS_URL = 'https://api.emailjs.com/api/v1.0/email/send';
 
+function deliveryError(message) {
+  const error = new Error(message);
+  error.code = 'OTP_DELIVERY_UNAVAILABLE';
+  return error;
+}
+
 /**
  * Sends an email using EmailJS REST API.
  * @param {string} toEmail - The recipient's email address.
@@ -13,8 +19,7 @@ const sendOtpEmail = async (toEmail, otpCode) => {
   const privateKey = process.env.EMAILJS_PRIVATE_KEY;
 
   if (!serviceId || !templateId || !publicKey || !privateKey) {
-    console.error('EmailJS environment variables are missing.');
-    return false;
+    throw deliveryError('EmailJS configuration incomplete.');
   }
 
   const payload = {
@@ -31,6 +36,7 @@ const sendOtpEmail = async (toEmail, otpCode) => {
   try {
     const response = await fetch(EMAILJS_URL, {
       method: 'POST',
+      signal: AbortSignal.timeout(12000),
       headers: {
         'Content-Type': 'application/json',
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -41,15 +47,19 @@ const sendOtpEmail = async (toEmail, otpCode) => {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('EmailJS Error:', errorText);
-      throw new Error(`EmailJS failed: ${response.status} ${response.statusText}`);
+      // Do not log raw provider responses, which can contain private data.
+      const reason = await response.text();
+      if (/invalid[ _]grant|reconnect your gmail/i.test(reason)) {
+        throw deliveryError('Reconnect the Gmail sender in EmailJS.');
+      }
+      throw deliveryError(`EmailJS rejected delivery (HTTP ${response.status}).`);
     }
 
     return true;
   } catch (error) {
-    console.error('Failed to send OTP via EmailJS:', error.message);
-    throw error;
+    if (error.code === 'OTP_DELIVERY_UNAVAILABLE') throw error;
+    throw deliveryError(error.name === 'TimeoutError'
+      ? 'EmailJS request timed out.' : 'EmailJS request failed.');
   }
 };
 
