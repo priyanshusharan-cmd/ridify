@@ -1212,23 +1212,14 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
               valueListenable: _sheetExtent,
               builder: (context, extent, child) => Stack(children: [
                 Positioned(
-                  bottom: bounds.maxHeight * extent + 8,
+                  bottom: bounds.maxHeight * extent + 24,
                   left: 12, right: 12,
-                  child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.end,
-                    runAlignment: WrapAlignment.end,
-                    verticalDirection: VerticalDirection.up,
-                    spacing: 6,
-                    runSpacing: 4,
-                    textDirection: widget.isDriver ? TextDirection.ltr : TextDirection.rtl,
-                    children: [
-                      ValueListenableBuilder<LatLng?>(
-                        valueListenable: _weatherCenter,
-                        builder: (_, area, _) => WeatherChip(location: area),
-                      ),
-                      const MapAttribution(),
-                    ],
+                  child: Align(
+                    alignment: widget.isDriver ? Alignment.bottomLeft : Alignment.bottomRight,
+                    child: ValueListenableBuilder<LatLng?>(
+                      valueListenable: _weatherCenter,
+                      builder: (_, area, _) => WeatherChip(location: area),
+                    ),
                   ),
                 ),
               ]),
