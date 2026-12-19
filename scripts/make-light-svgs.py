@@ -24,11 +24,11 @@ PALETTE = {
     "111111": "F2F2F2",
     "121212": "F1F1F1",
     "161616": "ECECEC",
-    "1A1A1A": "EBEBEB",
-    "1B1B1B": "EAEAEA",
+    "1A1A1A": "F4F4F4",
+    "1B1B1B": "F4F4F4",
     "1E1E1E": "FFFFFF",
-    "232323": "E6E6E6",
-    "2A2A2A": "E4E4E4",
+    "232323": "F1F1F1",
+    "2A2A2A": "EBEBEB",
     "2C2C2C": "E2E2E2",
     "3A3A3A": "D4D4D4",
     "5A5A5A": "BDBDBD",
@@ -63,6 +63,8 @@ PROTECT = [
     re.compile(r'<ellipse[^>]*fill="#000" opacity="[^"]*"/>'),
     # white dot inside the red map pin in the banner
     re.compile(r'<circle cx="1166" cy="64" r="6" fill="#fff"/>'),
+    # car headlight beam (recoloured to warm light below)
+    re.compile(r'<linearGradient id="beam" .*?</linearGradient>', re.S),
 ]
 
 # Shadows stay dark on the light background, just softer.
@@ -97,10 +99,17 @@ def to_light(svg):
     svg = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], svg)
     for old, new in TWEAKS:
         svg = svg.replace(old, new)
-    # the white car pictures need an outline to read on a light road
+    # a white headlight beam vanishes on a light road; make it warm amber
+    svg = re.sub(
+        r'<linearGradient id="beam" .*?</linearGradient>',
+        lambda m: m.group(0).replace("#FFFFFF", "#F5A400"),
+        svg,
+        flags=re.S,
+    )
+    # the white car pictures become black cars, like the rest of the palette
     svg = re.sub(
         r'(<image href="data:image/[^"]+" x="[^"]+" y="[^"]+" width="[^"]+" height="[^"]+")/>',
-        r'\1 style="filter:drop-shadow(0 0 1px rgba(0,0,0,.55)) drop-shadow(0 2px 3px rgba(0,0,0,.25))"/>',
+        r'\1 style="filter:invert(1)"/>',
         svg,
     )
     return svg
