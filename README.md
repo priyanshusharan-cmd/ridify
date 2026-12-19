@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/readme/banner.svg" alt="Ridify: share the ride, split the fare, track it live" width="100%"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/banner-light.svg"/><img src="assets/readme/banner.svg" alt="Ridify: share the ride, split the fare, track it live" width="100%"/></picture>
 
 <br/>
 
@@ -21,10 +21,10 @@
 
 </div>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 <div align="center">
-  <img src="assets/readme/showcase.svg" alt="Ridify app screens: rider, driver and admin views" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/showcase-light.svg"/><img src="assets/readme/showcase.svg" alt="Ridify app screens: rider, driver and admin views" width="100%"/></picture>
 </div>
 
 ## 🚗 What is Ridify?
@@ -38,7 +38,7 @@ One Flutter codebase runs on **Android, iOS and the web**. It talks to a **Node.
 <br/>
 
 <div align="center">
-  <a href="https://lnkd.in/gAvUQw6V"><img src="assets/readme/award.svg" alt="Best UI/UX award, Hacktoberfest Hackday 26" width="100%"/></a>
+  <a href="https://lnkd.in/gAvUQw6V"><picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/award-light.svg"/><img src="assets/readme/award.svg" alt="Best UI/UX award, Hacktoberfest Hackday 26" width="100%"/></picture></a>
 </div>
 
 <br/>
@@ -50,7 +50,7 @@ One Flutter codebase runs on **Android, iOS and the web**. It talks to a **Node.
 </div>
 
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## ✨ Features
 
@@ -113,12 +113,12 @@ A monochrome Material theme in both modes. The same `lib/` builds for Android, i
 </tr>
 </table>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## 🏗️ Architecture
 
 <div align="center">
-  <img src="assets/readme/architecture.svg" alt="Ridify system architecture" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-light.svg"/><img src="assets/readme/architecture.svg" alt="Ridify system architecture" width="100%"/></picture>
 </div>
 
 <br/>
@@ -131,14 +131,14 @@ A monochrome Material theme in both modes. The same `lib/` builds for Android, i
 | **Domain** | Controllers for auth, rides and admin. Geo maths uses `@turf/turf`, seat capacity uses the sweep-line helpers in `utils/rideHelpers.js`, and `winston` handles logging. |
 | **Data & services** | MongoDB (`users`, `rides`, `otpverifications`) with a `2dsphere` index and a 30-day TTL on finished rides. EmailJS sends OTPs and Google Apps Script stores KYC documents. OSM tiles, OSRM and Nominatim are called directly from the app. |
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## ⚙️ How it works
 
 ### The life of a ride
 
 <div align="center">
-  <img src="assets/readme/lifecycle.svg" alt="Animated ride lifecycle with Socket.IO events" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/lifecycle-light.svg"/><img src="assets/readme/lifecycle.svg" alt="Animated ride lifecycle with Socket.IO events" width="100%"/></picture>
 </div>
 
 <br/>
@@ -159,7 +159,7 @@ Every step is a guarded `PATCH` on `/api/rides/...`. The controller checks the c
 ### Sweep-line seat capacity
 
 <div align="center">
-  <img src="assets/readme/sweepline.svg" alt="Animated sweep-line capacity check" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/sweepline-light.svg"/><img src="assets/readme/sweepline.svg" alt="Animated sweep-line capacity check" width="100%"/></picture>
 </div>
 
 <br/>
@@ -186,10 +186,10 @@ So a rider covering 40% of a ₹200 trip pays **₹80**. Anyone riding 99% or mo
 ### Authentication flow
 
 <div align="center">
-  <img src="assets/readme/authflow.svg" alt="Authentication flow: OTP sign-up, JWT issue and silent refresh" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/authflow-light.svg"/><img src="assets/readme/authflow.svg" alt="Authentication flow: OTP sign-up, JWT issue and silent refresh" width="100%"/></picture>
 </div>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## 🧰 Tech stack
 
@@ -245,7 +245,7 @@ So a rider covering 40% of a ₹200 trip pays **₹80**. Anyone riding 99% or mo
 </tr>
 </table>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## 📲 Download
 
@@ -259,7 +259,7 @@ Grab the latest build from **[Releases](https://github.com/priyanshusharan-cmd/r
 
 `SHA256SUMS.txt` in each release lets you verify the files.
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## 🚀 Getting started
 
@@ -387,7 +387,7 @@ ridify/
 
 </details>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## 🔒 Security at a glance
 
@@ -412,7 +412,7 @@ ridify/
 </tr>
 </table>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## 📸 Screenshots
 
@@ -740,13 +740,13 @@ Every screen ships in **light** and **dark**. Expand a section to browse.
 
 </details>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## 📖 User manual
 
-<a href="USER_MANUAL.md"><img src="assets/readme/manual.svg" alt="Read the Ridify User Manual" width="100%"/></a>
+<a href="USER_MANUAL.md"><picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/manual-light.svg"/><img src="assets/readme/manual.svg" alt="Read the Ridify User Manual" width="100%"/></picture></a>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## 📄 License
 

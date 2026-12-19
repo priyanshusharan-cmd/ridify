@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/manual/hero.svg" alt="Ridify — Comprehensive User Manual, version 1.0" width="100%"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/hero-light.svg"/><img src="assets/manual/hero.svg" alt="Ridify — Comprehensive User Manual, version 1.0" width="100%"/></picture>
 
 <br/>
 
@@ -15,14 +15,14 @@
 
 </div>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 > [!NOTE]
 > **About this manual**
 >
 > This document is the single authoritative reference for every feature, workflow, and technical detail in the Ridify application. It is structured so that **casual users** can jump straight to the [Quick-Start Guide](#part-i-quick-start-guide-5-minutes) and start using the app immediately, while **power users, developers, and administrators** can find exhaustive technical detail in the later parts.<br><br>Screenshots referenced throughout correspond to both **Light** and **Dark** theme variants.
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Table of Contents
 
@@ -96,10 +96,10 @@
 
 </details>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
-<img src="assets/manual/part-1.svg" width="100%" alt="Part I"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/part-1-light.svg"/><img src="assets/manual/part-1.svg" width="100%" alt="Part I"/></picture>
 
 # Part I: Quick-Start Guide (5 minutes)
 
@@ -128,14 +128,14 @@
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
-<img src="assets/manual/part-2.svg" width="100%" alt="Part II"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/part-2-light.svg"/><img src="assets/manual/part-2.svg" width="100%" alt="Part II"/></picture>
 
 # Part II: Detailed User Guide
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 1: Introduction to Ridify
 
@@ -183,7 +183,7 @@ Before diving into the app, it helps to understand these core concepts:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 2: Installation & Device Requirements
 
@@ -227,7 +227,7 @@ When you first open Ridify, you'll be asked to grant the following permissions:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 3: Account Registration & Authentication
 
@@ -306,7 +306,7 @@ Ridify uses a **dual authentication system** combining traditional passwords wit
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 4: Your Profile & Identity Verification (KYC)
 
@@ -376,7 +376,7 @@ KYC (Know Your Customer) is an identity verification process that enhances trust
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 5: The Home Screen — Your Command Center
 
@@ -409,14 +409,14 @@ As soon as you open the Home Screen, the app establishes a **WebSocket connectio
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
-<img src="assets/manual/part-3.svg" width="100%" alt="Part III"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/part-3-light.svg"/><img src="assets/manual/part-3.svg" width="100%" alt="Part III"/></picture>
 
 # Part III: Rider's Handbook
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 6: Finding a Ride
 
@@ -500,7 +500,7 @@ The search returns a list of rides ranked by relevance. Each result includes com
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 7: Browsing & Filtering Available Rides
 
@@ -543,7 +543,7 @@ The Available Rides screen is **live**. While you're browsing:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 8: Joining a Ride & Cost-Splitting
 
@@ -606,7 +606,7 @@ If you change your mind before the driver accepts you:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 9: The Live Ride Experience (Rider Perspective)
 
@@ -674,7 +674,7 @@ When you reach your drop-off point:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 10: Trip Completion & Payment (Rider)
 
@@ -703,14 +703,14 @@ Ridify currently operates on a **facilitated direct payment** model:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
-<img src="assets/manual/part-4.svg" width="100%" alt="Part IV"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/part-4-light.svg"/><img src="assets/manual/part-4.svg" width="100%" alt="Part IV"/></picture>
 
 # Part IV: Driver's Handbook
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 11: Offering a Ride
 
@@ -771,7 +771,7 @@ To offer a ride, you need:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 12: Managing Join Requests
 
@@ -827,7 +827,7 @@ All request acceptance and rider management operations use **optimistic locking*
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 13: Starting & Managing the Trip
 
@@ -904,7 +904,7 @@ As a driver, the Live Tracking Screen shows:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 14: Trip Completion & Earnings (Driver)
 
@@ -940,7 +940,7 @@ Note: In the current version, Ridify does not take a commission. The full fare g
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 15: Driver Statistics Dashboard
 
@@ -960,14 +960,14 @@ These stats are calculated via a MongoDB aggregation pipeline on the server and 
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
-<img src="assets/manual/part-5.svg" width="100%" alt="Part V"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/part-5-light.svg"/><img src="assets/manual/part-5.svg" width="100%" alt="Part V"/></picture>
 
 # Part V: Communication & Social
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 16: In-App Chat System
 
@@ -1015,7 +1015,7 @@ Every ride has a dedicated **group chat room**. This allows the driver and all a
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 17: Activity Feed & Ride History
 
@@ -1054,7 +1054,7 @@ The History screen provides a more detailed view of your past rides, focusing on
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 18: Co-Passengers & Community
 
@@ -1073,14 +1073,14 @@ Over time, you build a network of people you've shared rides with. The Co-Passen
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
-<img src="assets/manual/part-6.svg" width="100%" alt="Part VI"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/part-6-light.svg"/><img src="assets/manual/part-6.svg" width="100%" alt="Part VI"/></picture>
 
 # Part VI: Administration
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 19: Admin Panel Overview
 
@@ -1107,7 +1107,7 @@ The Admin Panel is a secure, dedicated interface within the Ridify app that is a
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 20: User Management & Moderation
 
@@ -1185,7 +1185,7 @@ The nuclear option: deletes every user **except the admin** who triggered the ac
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 21: Ride Monitoring & Force Controls
 
@@ -1220,7 +1220,7 @@ Permanently deletes every ride in the database. An `all_rides_wiped` event is br
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 22: KYC Document Verification Workflow
 
@@ -1257,7 +1257,7 @@ For each pending verification:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 23: Platform Statistics Dashboard
 
@@ -1280,18 +1280,18 @@ The admin dashboard provides these real-time metrics:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
-<img src="assets/manual/part-7.svg" width="100%" alt="Part VII"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/part-7-light.svg"/><img src="assets/manual/part-7.svg" width="100%" alt="Part VII"/></picture>
 
 # Part VII: Technical Deep Dive
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 24: System Architecture Overview
 
-<p align="center"><img src="assets/readme/architecture.svg" width="100%" alt="Ridify system architecture"/></p>
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-light.svg"/><img src="assets/readme/architecture.svg" width="100%" alt="Ridify system architecture"/></picture></p>
 
 Ridify follows a **client-server architecture** with four distinct layers:
 
@@ -1341,11 +1341,11 @@ Ridify follows a **client-server architecture** with four distinct layers:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 25: Authentication & Token System
 
-<p align="center"><img src="assets/readme/authflow.svg" width="100%" alt="Authentication and token flow"/></p>
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/authflow-light.svg"/><img src="assets/readme/authflow.svg" width="100%" alt="Authentication and token flow"/></picture></p>
 
 ### 25.1 Token Architecture
 
@@ -1388,7 +1388,7 @@ WebSocket connections are also authenticated:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 26: Database Schema Reference
 
@@ -1496,11 +1496,11 @@ WebSocket connections are also authenticated:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 27: The Ride Lifecycle State Machine
 
-<p align="center"><img src="assets/readme/lifecycle.svg" width="100%" alt="Animated ride lifecycle"/></p>
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/lifecycle-light.svg"/><img src="assets/readme/lifecycle.svg" width="100%" alt="Animated ride lifecycle"/></picture></p>
 
 ```
                     ┌─────────────┐
@@ -1548,11 +1548,11 @@ WebSocket connections are also authenticated:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 28: The Sweep-Line Matching Algorithm
 
-<p align="center"><img src="assets/readme/sweepline.svg" width="100%" alt="Animated sweep-line capacity check"/></p>
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/sweepline-light.svg"/><img src="assets/readme/sweepline.svg" width="100%" alt="Animated sweep-line capacity check"/></picture></p>
 
 ### 28.1 The Problem
 
@@ -1622,7 +1622,7 @@ New Rider D: [30 ─── 55] (1 seat)?
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 29: Real-Time Communication (Socket.IO)
 
@@ -1677,7 +1677,7 @@ This dual-channel approach ensures events are delivered even if a user's ride ro
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 30: REST API Reference
 
@@ -1761,7 +1761,7 @@ All admin routes require authentication + admin email verification.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 31: Security Architecture
 
@@ -1802,7 +1802,7 @@ Ridify configures Helmet with the following policies:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 32: Rate Limiting & Abuse Prevention
 
@@ -1836,14 +1836,14 @@ A background job runs every 30 minutes (first run after 5 minutes of server star
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
-<img src="assets/manual/part-8.svg" width="100%" alt="Part VIII"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/part-8-light.svg"/><img src="assets/manual/part-8.svg" width="100%" alt="Part VIII"/></picture>
 
 # Part VIII: Policies & Legal
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 33: Terms of Service
 
@@ -1906,7 +1906,7 @@ Ridify reserves the right to modify these Terms at any time. Continued use of th
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 34: Privacy Policy
 
@@ -1967,7 +1967,7 @@ Ridify reserves the right to modify these Terms at any time. Continued use of th
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 35: Community Guidelines
 
@@ -2003,7 +2003,7 @@ If you experience or witness a violation of these guidelines:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 36: Data Retention & Deletion
 
@@ -2030,14 +2030,14 @@ The codebase includes a policy comment noting that before production deployment,
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
-<img src="assets/manual/part-9.svg" width="100%" alt="Part IX"/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/part-9-light.svg"/><img src="assets/manual/part-9.svg" width="100%" alt="Part IX"/></picture>
 
 # Part IX: Reference
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 37: Troubleshooting Guide
 
@@ -2104,7 +2104,7 @@ The codebase includes a policy comment noting that before production deployment,
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 38: Frequently Asked Questions (FAQ)
 
@@ -2175,7 +2175,7 @@ A: Bike, Sedan, and SUV. This is an identifier for riders to know what type of v
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 39: Glossary of Terms
 
@@ -2212,7 +2212,7 @@ A: Bike, Sedan, and SUV. This is an identifier for riders to know what type of v
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Chapter 40: Contact & Support
 
@@ -2235,7 +2235,7 @@ Ridify is open-source software licensed under the MIT License. Contributions are
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Appendix A: Complete Environment Variable Reference
 
@@ -2316,7 +2316,7 @@ This appendix documents every environment variable used by the Ridify backend se
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Appendix B: Server Deployment Guide
 
@@ -2410,7 +2410,7 @@ flutter run
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Appendix C: Complete Screen Inventory
 
@@ -2462,7 +2462,7 @@ This appendix catalogs every screen in the Ridify Flutter application, its file 
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Appendix D: Frontend Service Layer Reference
 
@@ -2495,7 +2495,7 @@ The API Client (`api_client.dart`) is the backbone of all HTTP communication:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Appendix E: Advanced Troubleshooting Scenarios
 
@@ -2578,7 +2578,7 @@ The API Client (`api_client.dart`) is the backbone of all HTTP communication:
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
 
@@ -2625,7 +2625,7 @@ The current version of Ridify uses English for all user-facing text. The Flutter
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Appendix H: Performance Optimization Tips
 
@@ -2660,7 +2660,7 @@ The current version of Ridify uses English for all user-facing text. The Flutter
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 ## Appendix I: Version History
 
@@ -2668,7 +2668,7 @@ The current version of Ridify uses English for all user-facing text. The Flutter
 |---------|------|---------|
 | 1.0 | July 2026 | Initial release of the comprehensive user manual. Covers all features of Ridify v1.0 including authentication, ride lifecycle, sweep-line algorithm, admin panel, Socket.IO real-time events, REST API reference, security architecture, and legal policies. |
 
-<img src="assets/readme/divider.svg" width="100%" alt=""/>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
 
 <div align="center">
