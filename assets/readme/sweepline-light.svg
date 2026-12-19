@@ -61,11 +61,11 @@
 <circle cx="380" cy="320" r="5" fill="#E53935"/>
 <text x="400" y="325" class="s" style="fill:#111111">new request · 1 seat</text>
 <text x="48" y="480" font-size="11" font-weight="800" letter-spacing="2.4" fill="#111111">SEATS</text><text x="48" y="496" font-size="11" font-weight="800" letter-spacing="2.4" fill="#111111">IN USE</text>
-<line x1="170" y1="568" x2="1130" y2="568" stroke="#E4E4E4"/><text x="158" y="572" text-anchor="end" class="m" fill="#8C8C8C">0</text>
-<line x1="170" y1="526" x2="1130" y2="526" stroke="#E4E4E4"/><text x="158" y="530" text-anchor="end" class="m" fill="#8C8C8C">1</text>
-<line x1="170" y1="484" x2="1130" y2="484" stroke="#E4E4E4"/><text x="158" y="488" text-anchor="end" class="m" fill="#8C8C8C">2</text>
-<line x1="170" y1="442" x2="1130" y2="442" stroke="#E4E4E4"/><text x="158" y="446" text-anchor="end" class="m" fill="#8C8C8C">3</text>
-<line x1="170" y1="400" x2="1130" y2="400" stroke="#E4E4E4"/><text x="158" y="404" text-anchor="end" class="m" fill="#8C8C8C">4</text>
+<line x1="170" y1="568" x2="1130" y2="568" stroke="#EBEBEB"/><text x="158" y="572" text-anchor="end" class="m" fill="#8C8C8C">0</text>
+<line x1="170" y1="526" x2="1130" y2="526" stroke="#EBEBEB"/><text x="158" y="530" text-anchor="end" class="m" fill="#8C8C8C">1</text>
+<line x1="170" y1="484" x2="1130" y2="484" stroke="#EBEBEB"/><text x="158" y="488" text-anchor="end" class="m" fill="#8C8C8C">2</text>
+<line x1="170" y1="442" x2="1130" y2="442" stroke="#EBEBEB"/><text x="158" y="446" text-anchor="end" class="m" fill="#8C8C8C">3</text>
+<line x1="170" y1="400" x2="1130" y2="400" stroke="#EBEBEB"/><text x="158" y="404" text-anchor="end" class="m" fill="#8C8C8C">4</text>
 <line x1="170" y1="400" x2="1130" y2="400" stroke="#E53935" stroke-width="2" stroke-dasharray="8 6"/><text x="1140" y="404" class="m" fill="#E53935">capacity 4</text>
 <g clip-path="url(#rev)"><path d="M 170 568 L 170 568 L 266 568 L 266 484 L 362 484 L 362 442 L 458 442 L 458 400 L 554 400 L 554 400 L 650 400 L 650 442 L 746 442 L 746 484 L 842 484 L 842 484 L 938 484 L 938 526 L 1034 526 L 1034 568 L 1130 568 L 1130 568 Z" fill="url(#occ)"/><path d="M 170 568 L 266 568 L 266 484 L 362 484 L 362 442 L 458 442 L 458 400 L 554 400 L 554 400 L 650 400 L 650 442 L 746 442 L 746 484 L 842 484 L 842 484 L 938 484 L 938 526 L 1034 526 L 1034 568 L 1130 568" fill="none" stroke="#111111" stroke-width="3" stroke-linejoin="round"/></g>
 <g><path d="M 650 392 L 650 360" stroke="#D48A00" stroke-width="1.5" stroke-dasharray="3 3"/><text x="658" y="376" class="s" style="fill:#D48A00">idx 5: A drops off before C boards → 4, never 5</text></g>
