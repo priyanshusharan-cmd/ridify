@@ -109,4 +109,4 @@ These terms follow the laws of India. If you are a consumer somewhere else, you 
 
 ## 15. Contact
 
-Open an issue at [github.com/priyanshusharan-cmd/ridify/issues](https://github.com/priyanshusharan-cmd/ridify/issues). Issues are public, so don’t include private information. For anything private, use [a private report](https://github.com/priyanshusharan-cmd/ridify/security/advisories/new).
+Open an issue at [github.com/priyanshusharan-cmd/ridify/issues](https://github.com/priyanshusharan-cmd/ridify/issues). Issues are public, so don’t include private information. For anything private, such as deleting an ID document, message Priyanshu Sharan on [LinkedIn](https://www.linkedin.com/in/priyanshusharan/).
