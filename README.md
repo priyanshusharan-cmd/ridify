@@ -748,6 +748,8 @@ Every screen ships in **light** and **dark**. Expand a section to browse.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
+**Policies:** [Privacy policy](docs/PRIVACY_POLICY.md) · [Terms and conditions](docs/TERMS_AND_CONDITIONS.md)
+
 ## 📄 License
 
 Released under the **MIT License**. See [LICENSE](LICENSE).
