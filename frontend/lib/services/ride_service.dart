@@ -4,7 +4,7 @@ import 'api_client.dart';
 
 class RideService {
   static Future<List<dynamic>> getAllRides() async {
-    final response = await ApiClient.get('/api/rides');
+    final response = await ApiClient.get('/api/rides?limit=200');
     if (response.statusCode == 200) {
       final decoded = jsonDecode(response.body);
       if (decoded is List) return decoded;
@@ -53,7 +53,7 @@ class RideService {
       if (decoded is Map && decoded.containsKey('rides')) return decoded['rides'] as List<dynamic>;
       return [];
     } else {
-      throw Exception('Failed to search rides');
+      throw Exception(ApiClient.errorOf(response, 'Failed to search rides'));
     }
   }
 
@@ -71,14 +71,14 @@ class RideService {
     if (response.statusCode == 201) {
       return jsonDecode(response.body);
     } else {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Server rejected the ride.');
+      throw Exception(ApiClient.errorOf(response, 'Server rejected the ride.'));
     }
   }
 
   static Future<void> cancelRide(String rideId, {required String callerEmail}) async {
     final response = await ApiClient.patch('/api/rides/cancel/$rideId', {"status": "cancelled"});
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not cancel the ride.');
+      throw Exception(ApiClient.errorOf(response, 'Could not cancel the ride.'));
     }
   }
 
@@ -87,7 +87,7 @@ class RideService {
     body.remove('callerEmail'); // Ensure it's stripped if still passed
     final response = await ApiClient.patch('/api/rides/request/$rideId', body);
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to request ride.');
+      throw Exception(ApiClient.errorOf(response, 'Failed to request ride.'));
     }
   }
 
@@ -96,7 +96,7 @@ class RideService {
     if (response.statusCode == 200) {
       return jsonDecode(response.body);
     } else {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not accept rider.');
+      throw Exception(ApiClient.errorOf(response, 'Could not accept rider.'));
     }
   }
 
@@ -105,7 +105,7 @@ class RideService {
     if (response.statusCode == 200) {
       return jsonDecode(response.body);
     } else {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not decline rider.');
+      throw Exception(ApiClient.errorOf(response, 'Could not decline rider.'));
     }
   }
 
@@ -114,35 +114,35 @@ class RideService {
     if (response.statusCode == 200) {
       return jsonDecode(response.body);
     } else {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not remove passenger.');
+      throw Exception(ApiClient.errorOf(response, 'Could not remove passenger.'));
     }
   }
 
   static Future<void> markDriverArrived(String rideId, String riderName) async {
     final response = await ApiClient.patch('/api/rides/arrive/$rideId/${Uri.encodeComponent(riderName)}', {});
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not mark arrival.');
+      throw Exception(ApiClient.errorOf(response, 'Could not mark arrival.'));
     }
   }
 
   static Future<void> boardPassenger(String rideId, String riderEmail) async {
     final response = await ApiClient.patch('/api/rides/board/$rideId/${Uri.encodeComponent(riderEmail)}', {});
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not mark boarded.');
+      throw Exception(ApiClient.errorOf(response, 'Could not mark boarded.'));
     }
   }
 
   static Future<void> dropOffPassenger(String rideId, String riderEmail) async {
     final response = await ApiClient.patch('/api/rides/dropoff/$rideId/${Uri.encodeComponent(riderEmail)}', {});
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not mark dropped off.');
+      throw Exception(ApiClient.errorOf(response, 'Could not mark dropped off.'));
     }
   }
 
   static Future<void> markPaid(String rideId, String riderEmail) async {
     final response = await ApiClient.patch('/api/rides/pay/$rideId/${Uri.encodeComponent(riderEmail)}', {});
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not mark paid.');
+      throw Exception(ApiClient.errorOf(response, 'Could not mark paid.'));
     }
   }
 
@@ -151,7 +151,7 @@ class RideService {
     if (response.statusCode == 200) {
       return jsonDecode(response.body);
     } else {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not start ride.');
+      throw Exception(ApiClient.errorOf(response, 'Could not start ride.'));
     }
   }
 
@@ -160,14 +160,7 @@ class RideService {
     if (response.statusCode == 200) {
       return jsonDecode(response.body);
     } else {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not end trip.');
-    }
-  }
-
-  static Future<void> adminDeleteAllRides(String adminEmail) async {
-    final response = await ApiClient.delete('/api/rides');
-    if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Could not wipe database.');
+      throw Exception(ApiClient.errorOf(response, 'Could not end trip.'));
     }
   }
 }

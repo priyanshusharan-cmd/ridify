@@ -7,128 +7,143 @@ import 'package:flutter/material.dart';
 import '../main.dart';
 import '../screens/login_screen.dart';
 
+enum _Refresh {
+  /// We have a new access token.
+  renewed,
+
+  /// The server says this session is over.
+  ended,
+
+  /// No answer (offline, server waking up). The session may still be fine.
+  unavailable,
+}
+
 class ApiClient {
-  static Future<Map<String, String>> _authHeaders() async {
-    final token = await TokenService.getAccessToken();
-    return {
-      'Content-Type': 'application/json',
-      if (token != null) 'Authorization': 'Bearer $token',
-    };
-  }
+  // A 401 from these means "wrong password or code", not "your session ended".
+  static const _signedOutPaths = [
+    '/api/auth/login',
+    '/api/auth/register',
+    '/api/auth/signup-otp-request',
+    '/api/auth/login-otp-request',
+    '/api/auth/change-password',
+  ];
 
-  static Future<http.Response> get(String path) async {
-    final headers = await _authHeaders();
-    final response = await http.get(
-      Uri.parse('$kBaseUrl$path'),
-      headers: headers,
-    ).timeout(kHttpTimeout);
-    return _handleResponse(response, path, 'GET');
-  }
+  static Future<http.Response> get(String path) => _request('GET', path);
 
-  static Future<http.Response> post(String path, Map<String, dynamic> body) async {
-    final headers = await _authHeaders();
-    final response = await http.post(
-      Uri.parse('$kBaseUrl$path'),
-      headers: headers,
-      body: jsonEncode(body),
-    ).timeout(kHttpTimeout);
-    return _handleResponse(response, path, 'POST', body);
-  }
+  static Future<http.Response> post(String path, Map<String, dynamic> body, {Duration timeout = kHttpTimeout}) =>
+      _request('POST', path, body: body, timeout: timeout);
 
-  static Future<http.Response> patch(String path, [Map<String, dynamic>? body]) async {
-    final headers = await _authHeaders();
-    final response = await http.patch(
-      Uri.parse('$kBaseUrl$path'),
-      headers: headers,
-      body: body != null ? jsonEncode(body) : null,
-    ).timeout(kHttpTimeout);
-    return _handleResponse(response, path, 'PATCH', body);
-  }
+  static Future<http.Response> patch(String path, [Map<String, dynamic>? body]) => _request('PATCH', path, body: body);
 
-  static Future<http.Response> delete(String path, {Map<String, dynamic>? body, Map<String, String>? customHeaders}) async {
-    final headers = await _authHeaders();
-    if (customHeaders != null) {
-      headers.addAll(customHeaders);
-    }
-    final response = await http.delete(
-      Uri.parse('$kBaseUrl$path'),
-      headers: headers,
-      body: body != null ? jsonEncode(body) : null,
-    ).timeout(kHttpTimeout);
-    return _handleResponse(response, path, 'DELETE', body);
-  }
+  static Future<http.Response> delete(String path) => _request('DELETE', path);
 
-  static Future<http.Response> _handleResponse(
-    http.Response response, String path, String method, [Map<String, dynamic>? body]) async {
-    
-    // Check for explicit ban or deletion first
+  /// The `error` text of a failed response, or [fallback] when there is none
+  /// (for example an HTML error page from the host while the server restarts).
+  static String errorOf(http.Response response, String fallback) {
     try {
-      final decoded = jsonDecode(response.body);
-      if (decoded['code'] == 'USER_DELETED' || decoded['code'] == 'ACCOUNT_BANNED') {
-        await TokenService.clearTokens();
-        if (navigatorKey.currentState != null) {
-          navigatorKey.currentState!.pushAndRemoveUntil(
-            MaterialPageRoute(builder: (_) => const LoginScreen()),
-            (route) => false,
-          );
-        }
-        return response; // Return the response, but they are already logged out
-      }
+      final error = jsonDecode(response.body)['error'];
+      if (error is String && error.isNotEmpty) return error;
     } catch (_) {}
+    return fallback;
+  }
 
-    if (response.statusCode == 401 && !path.contains('/auth/refresh') && !path.contains('/auth/login') && !path.contains('/auth/verify-otp') && !path.contains('/auth/change-password')) {
-      final refreshed = await _attemptRefresh();
-      if (refreshed) {
-        debugPrint('Token refreshed, retrying: $method $path');
-        return _retryRequest(path, method, body);
-      } else {
-        // Force logout if refresh fails or user is deleted
-        await TokenService.clearTokens();
-        navigatorKey.currentState?.pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const LoginScreen()),
-          (route) => false,
-        );
-      }
+  static Future<http.Response> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    Duration timeout = kHttpTimeout,
+  }) async {
+    final response = await _send(method, path, body, timeout);
+    if (_signedOutPaths.contains(path)) return response;
+
+    if (_accountIsGone(response)) {
+      await _signOut();
+      return response;
+    }
+    if (response.statusCode != 401) return response;
+
+    switch (await _refreshOnce()) {
+      case _Refresh.renewed:
+        debugPrint('Token refreshed, retrying: $method');
+        return _send(method, path, body, timeout);
+      case _Refresh.ended:
+        await _signOut();
+      case _Refresh.unavailable:
+        break; // Keep the session; the caller shows an error and can retry.
     }
     return response;
   }
 
-  static Future<http.Response> _retryRequest(String path, String method, [Map<String, dynamic>? body]) async {
-    final headers = await _authHeaders();
-    final uri = Uri.parse('$kBaseUrl$path');
-    switch (method) {
-      case 'GET':
-        return await http.get(uri, headers: headers).timeout(kHttpTimeout);
-      case 'POST':
-        return await http.post(uri, headers: headers, body: jsonEncode(body)).timeout(kHttpTimeout);
-      case 'PATCH':
-        return await http.patch(uri, headers: headers, body: body != null ? jsonEncode(body) : null).timeout(kHttpTimeout);
-      case 'DELETE':
-        return await http.delete(uri, headers: headers, body: body != null ? jsonEncode(body) : null).timeout(kHttpTimeout);
-      default:
-        throw UnsupportedError('Method $method not supported for retry');
+  static Future<http.Response> _send(String method, String path, Map<String, dynamic>? body, Duration timeout) async {
+    final token = await TokenService.getAccessToken();
+    final request = http.Request(method, Uri.parse('$kBaseUrl$path'))
+      ..headers.addAll({
+        'Content-Type': 'application/json',
+        if (token != null) 'Authorization': 'Bearer $token',
+      });
+    if (body != null) request.body = jsonEncode(body);
+    final client = http.Client();
+    try {
+      return await client.send(request).then(http.Response.fromStream).timeout(timeout);
+    } finally {
+      client.close();
     }
   }
 
-  static Future<bool> _attemptRefresh() async {
+  static bool _accountIsGone(http.Response response) {
+    try {
+      final code = jsonDecode(response.body)['code'];
+      return code == 'USER_DELETED' || code == 'ACCOUNT_BANNED';
+    } catch (_) {
+      return false; // not JSON, or a list
+    }
+  }
+
+  // Several requests can hit an expired token together; they share one refresh.
+  static Future<_Refresh>? _refreshing;
+
+  static Future<_Refresh> _refreshOnce() =>
+      _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+
+  static Future<_Refresh> _refresh() async {
     final refreshToken = await TokenService.getRefreshToken();
-    if (refreshToken == null) return false;
+    if (refreshToken == null) return _Refresh.ended;
     try {
       final response = await http.post(
         Uri.parse('$kBaseUrl/api/auth/refresh'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'refreshToken': refreshToken}),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(kHttpTimeout);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         await TokenService.saveTokens(
           accessToken: data['accessToken'],
-          refreshToken: refreshToken, // Keep existing refresh token
+          // The server sends a new refresh token when the old one gets old.
+          refreshToken: data['refreshToken'] ?? refreshToken,
         );
         SocketService().updateAccessToken(data['accessToken']);
-        return true;
+        return _Refresh.renewed;
       }
+      if ([400, 401, 403, 404].contains(response.statusCode)) return _Refresh.ended;
     } catch (_) {}
-    return false;
+    return _Refresh.unavailable;
+  }
+
+  /// The realtime connection was refused because of its token. Get a new one,
+  /// or sign out if the session is over.
+  static Future<void> renewAfterSocketRejection() async {
+    if (await TokenService.getAccessToken() == null) return;
+    if (await _refreshOnce() == _Refresh.ended) await _signOut();
+  }
+
+  static Future<void> _signOut() async {
+    // Other requests may fail for the same reason; one login screen is enough.
+    if (await TokenService.getAccessToken() == null && await TokenService.getRefreshToken() == null) return;
+    await TokenService.clearTokens();
+    SocketService().dispose();
+    navigatorKey.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (route) => false,
+    );
   }
 }

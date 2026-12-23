@@ -21,6 +21,8 @@ class _LoginScreenState extends State<LoginScreen> {
   
   Timer? _cooldownTimer;
   int _cooldownSeconds = 0;
+  // The wait applies to one address; after a typo the right one works at once
+  String _cooldownEmail = '';
 
   final TextEditingController nameController = TextEditingController();
   final TextEditingController ageController = TextEditingController();
@@ -34,11 +36,10 @@ class _LoginScreenState extends State<LoginScreen> {
   final FocusNode _passwordFocus = FocusNode();
   final FocusNode _otpFocus = FocusNode();
 
-  final String serverUrl = "$kBaseUrl/api/auth";
-
   @override
   void initState() {
     super.initState();
+    emailController.addListener(_onEmailChanged);
     _nameFocus.addListener(() => setState(() {}));
     _ageFocus.addListener(() => setState(() {}));
     _emailFocus.addListener(() => setState(() {}));
@@ -62,7 +63,18 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  void _onEmailChanged() {
+    if (_cooldownSeconds == 0 || emailController.text.trim().toLowerCase() == _cooldownEmail) return;
+    _cooldownTimer?.cancel();
+    setState(() {
+      _cooldownSeconds = 0;
+      otpSent = false;
+    });
+  }
+
   void _startCooldown(int seconds) {
+    if (!mounted) return;
+    _cooldownEmail = emailController.text.trim().toLowerCase();
     setState(() => _cooldownSeconds = seconds);
     _cooldownTimer?.cancel();
     _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -114,6 +126,7 @@ class _LoginScreenState extends State<LoginScreen> {
         await AuthService.requestSignupOtp(emailController.text.trim());
         _showSnack("OTP sent to your email to verify.", Colors.green);
       }
+      if (!mounted) return;
       setState(() => otpSent = true);
       _startCooldown(10 * 60); // Start 10-minute cooldown
     } catch (e) {

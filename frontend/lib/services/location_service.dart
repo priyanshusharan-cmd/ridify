@@ -1,36 +1,32 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:geolocator/geolocator.dart';
 import 'place_search_service.dart';
 
 class LocationService {
-  static Future<Position?> getCurrentPosition() async {
-    bool serviceEnabled;
-    LocationPermission permission;
-
-    serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      return null;
-    }
-
-    permission = await Geolocator.checkPermission();
+  /// True when location is switched on and we may use it. Asks if needed.
+  static Future<bool> ensurePermission() async {
+    if (!await Geolocator.isLocationServiceEnabled()) return false;
+    LocationPermission permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied) {
       permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) {
-        return null;
-      }
     }
+    return permission == LocationPermission.always || permission == LocationPermission.whileInUse;
+  }
 
-    if (permission == LocationPermission.deniedForever) {
-      return null;
-    }
-
+  static Future<Position?> getCurrentPosition() async {
     try {
+      if (!await ensurePermission()) return null;
       return await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
       );
     } catch (e) {
-      return null;
+      // No fix in time, e.g. indoors: a recent position is better than none.
+      return getLastKnownPosition();
     }
   }
 
@@ -112,8 +108,8 @@ class LocationService {
   }
 
   static Stream<Position> getPositionStream({
-    LocationAccuracy accuracy = LocationAccuracy.high, 
-    int distanceFilter = 10
+    LocationAccuracy accuracy = LocationAccuracy.high,
+    int distanceFilter = 10,
   }) {
     return Geolocator.getPositionStream(
       locationSettings: LocationSettings(
@@ -121,5 +117,37 @@ class LocationService {
         distanceFilter: distanceFilter,
       ),
     );
+  }
+
+  /// The driver's position during a ride. Keeps going while they use a
+  /// navigation app or the screen is off, so riders don't lose the car.
+  static Stream<Position> getDriverPositionStream() {
+    const distanceFilter = 10;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      return Geolocator.getPositionStream(
+        locationSettings: AppleSettings(
+          accuracy: LocationAccuracy.high,
+          activityType: ActivityType.automotiveNavigation,
+          distanceFilter: distanceFilter,
+          pauseLocationUpdatesAutomatically: false,
+          allowBackgroundLocationUpdates: true,
+          showBackgroundLocationIndicator: true,
+        ),
+      );
+    }
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return Geolocator.getPositionStream(
+        locationSettings: AndroidSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: distanceFilter,
+          foregroundNotificationConfig: const ForegroundNotificationConfig(
+            notificationTitle: 'Ride in progress',
+            notificationText: 'Your riders can see your car on the live map.',
+            enableWakeLock: true,
+          ),
+        ),
+      );
+    }
+    return getPositionStream(distanceFilter: distanceFilter);
   }
 }

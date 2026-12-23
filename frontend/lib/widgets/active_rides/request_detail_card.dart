@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../verified_badge.dart';
+import '../../core/utils.dart';
 
 class RequestDetailCard extends StatelessWidget {
   final Map<String, dynamic> ride;
@@ -25,7 +26,8 @@ class RequestDetailCard extends StatelessWidget {
     final riderDetail = (ride['riderDetails'] as Map?)?[requesterLower] as Map?;
     final String displayName = (riderDetail?['riderName'] ?? requester).toString();
     final int requestedSeats = (riderDetail?['seats'] as num?)?.toInt() ?? ((ride['seatAllocations'] as Map?)?[requesterLower] as num?)?.toInt() ?? 1;
-    final num fare = riderDetail?['fare'] ?? ride['fare'] ?? 0;
+    // What this rider pays in total, for all the seats they asked for
+    final int fare = totalFareOf(riderDetail, fallback: (ride['fare'] as num?)?.toInt() ?? 0);
     final num distance = riderDetail?['distance'] ?? 0;
     final String pickupAddr = (riderDetail?['pickupLocation'] ?? '').toString();
     final String destAddr = (riderDetail?['destination'] ?? '').toString();
@@ -50,7 +52,7 @@ class RequestDetailCard extends StatelessWidget {
               CircleAvatar(
                 backgroundColor: isDark ? const Color(0xFF2C2C2C) : Colors.black,
                 child: Text(
-                  displayName.substring(0, 1).toUpperCase(),
+                  initialOf(displayName),
                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
                 ),
               ),

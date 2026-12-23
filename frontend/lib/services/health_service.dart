@@ -18,7 +18,7 @@ class HealthService {
   /// Fails silently because it's only meant to keep the render.com backend awake.
   Future<void> pingServer() async {
     try {
-      final uri = Uri.parse('$kBaseUrl/');
+      final uri = Uri.parse('$kBaseUrl/health');
       await http.get(uri).timeout(kHttpTimeout).catchError((_) {
         return http.Response('', 500);
       });

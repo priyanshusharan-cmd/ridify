@@ -72,7 +72,8 @@ class AvailableRideCard extends StatelessWidget {
         }
       }
     }
-    int seatsLeft = totalSeats - occupiedSeats;
+    // The server knows how full the car is on our part of the route
+    int seatsLeft = (ride['computedSeatsLeft'] as num?)?.toInt() ?? totalSeats - occupiedSeats;
     if (seatsLeft < 0) seatsLeft = 0;
 
     return Container(

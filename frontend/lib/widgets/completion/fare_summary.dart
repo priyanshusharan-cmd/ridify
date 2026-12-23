@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../verified_badge.dart';
+import '../../core/utils.dart';
 
 class FareSummary extends StatelessWidget {
   final bool isDark;
@@ -64,7 +65,7 @@ class FareSummary extends StatelessWidget {
                           radius: 14,
                           backgroundColor: isDark ? Colors.white10 : Colors.black12,
                           child: Text(
-                            driverName.isNotEmpty ? driverName.substring(0, 1).toUpperCase() : "?",
+                            initialOf(driverName),
                             style: TextStyle(color: isDark ? Colors.white : Colors.black, fontSize: 12, fontWeight: FontWeight.bold),
                           ),
                         ),

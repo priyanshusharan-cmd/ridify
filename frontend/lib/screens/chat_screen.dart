@@ -49,6 +49,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _socketListeners.add(MapEntry(event, handler));
   }
 
+  /// False while the user has scrolled up to read older messages.
+  bool get _isAtBottom => !_scrollController.hasClients || _scrollController.offset < 80;
+
   void _scrollToBottom({bool animate = true}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
@@ -82,6 +85,7 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final data = await RideService.getRideById(widget.rideId);
       if (!mounted) return;
+      final stayAtBottom = _isAtBottom;
       final String myEmailLower = widget.myEmail.trim().toLowerCase();
       
       List<String> allParticipants = [];
@@ -131,7 +135,7 @@ class _ChatScreenState extends State<ChatScreen> {
           }
         });
         
-        _scrollToBottom(animate: false);
+        if (stayAtBottom) _scrollToBottom(animate: false);
     } catch (e) {
       debugPrint(e.toString());
     }
@@ -175,8 +179,9 @@ class _ChatScreenState extends State<ChatScreen> {
             if (localId != null) messages[existingIdx]['_localId'] = localId;
           });
         } else {
+          final stayAtBottom = _isAtBottom;
           setState(() => messages.add(data));
-          _scrollToBottom();
+          if (stayAtBottom) _scrollToBottom();
         }
       }
     });
@@ -189,7 +194,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final replyTo = replyToMessage;
     setState(() => replyToMessage = null);
+    await _deliver(text, replyTo);
+  }
 
+  void _retry(Map<String, dynamic> message) {
+    setState(() => messages.remove(message));
+    _deliver(message['text'], message['replyTo']);
+  }
+
+  Future<void> _deliver(String text, Map<String, dynamic>? replyTo) async {
     // ── Optimistic update: show the message IMMEDIATELY ──
     final localId = ++_localMsgId;
     final optimisticTimestamp = DateTime.now().toUtc().toIso8601String();
@@ -231,7 +244,7 @@ class _ChatScreenState extends State<ChatScreen> {
           messages[idx]['_failed'] = true;
         }
       });
-      SnackbarUtil.show(context, 'Failed to send message. Tap to retry.');
+      SnackbarUtil.show(context, 'Failed to send message. Tap it to retry.');
     }
   }
 
@@ -266,47 +279,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final text = "LOCATION:${position.latitude},${position.longitude}";
       final replyTo = replyToMessage;
       setState(() => replyToMessage = null);
-
-      // ── Optimistic update for location too ──
-      final localId = ++_localMsgId;
-      final optimisticTimestamp = DateTime.now().toUtc().toIso8601String();
-      final optimisticMsg = <String, dynamic>{
-        'sender': widget.myName,
-        'senderEmail': widget.myEmail.toLowerCase().trim(),
-        'text': text,
-        'timestamp': optimisticTimestamp,
-        'replyTo': replyTo,
-        '_localId': localId,
-        '_sending': true,
-      };
-      setState(() => messages.add(optimisticMsg));
-      _scrollToBottom();
-
-      try {
-        final confirmed = await ChatService.sendMessage(
-          widget.rideId, widget.myName, widget.myEmail, text, '', replyTo: replyTo);
-        if (!mounted) return;
-        if (confirmed.isNotEmpty) {
-          setState(() {
-            final idx = messages.indexWhere((m) => m['_localId'] == localId);
-            if (idx != -1) {
-              messages[idx] = confirmed;
-              messages[idx]['_localId'] = localId;
-            }
-          });
-        }
-      } catch (e) {
-        debugPrint('Send location error: $e');
-        if (!mounted) return;
-        setState(() {
-          final idx = messages.indexWhere((m) => m['_localId'] == localId);
-          if (idx != -1) {
-            messages[idx]['_sending'] = false;
-            messages[idx]['_failed'] = true;
-          }
-        });
-        SnackbarUtil.show(context, 'Failed to send location. Try again.');
-      }
+      await _deliver(text, replyTo);
     } catch (e) {
       debugPrint(e.toString());
       if (mounted) SnackbarUtil.show(context, 'Failed to get location. Try again.');
@@ -338,6 +311,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     _socketListeners.clear();
     _scrollController.dispose();
+    _controller.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -425,7 +399,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   alignment: isMe
                       ? Alignment.centerRight
                       : Alignment.centerLeft,
-                  child: Container(
+                  child: GestureDetector(
+                    onTap: msg['_failed'] == true ? () => _retry(msg) : null,
+                    child: Container(
                     constraints: BoxConstraints(
                       maxWidth: MediaQuery.of(context).size.width * 0.75,
                     ),
@@ -610,6 +586,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           ],
                         ),
                       ],
+                    ),
                     ),
                     ),
                     ),

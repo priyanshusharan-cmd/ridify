@@ -9,6 +9,8 @@ class AddressSearchWidget extends StatefulWidget {
   final Function(String name, double lat, double lon) onSelected;
   final TextEditingController controller;
   final VoidCallback? onMapTap;
+  /// The user typed something else, so the last selected place no longer applies.
+  final VoidCallback? onEdited;
 
   const AddressSearchWidget({
     super.key,
@@ -18,6 +20,7 @@ class AddressSearchWidget extends StatefulWidget {
     required this.onSelected,
     required this.controller,
     this.onMapTap,
+    this.onEdited,
   });
 
   @override
@@ -55,18 +58,18 @@ class _AddressSearchWidgetState extends State<AddressSearchWidget> {
   }
 
   Future<void> _searchAddress(String query) async {
+    if (!mounted) return;
+    final searchId = ++_searchId;
     if (query.isEmpty) {
-      if (!mounted) return;
       setState(() {
         _suggestions = [];
         _searchFailed = false;
+        _isLoading = false;
       });
       _removeOverlay();
       return;
     }
 
-    if (!mounted) return;
-    final searchId = ++_searchId;
     setState(() => _isLoading = true);
 
     List<Map<String, dynamic>> suggestions = [];
@@ -91,6 +94,7 @@ class _AddressSearchWidgetState extends State<AddressSearchWidget> {
   }
 
   void _onChanged(String value) {
+    widget.onEdited?.call();
     if (_debounce?.isActive ?? false) _debounce!.cancel();
     _debounce = Timer(const Duration(milliseconds: 600), () {
       _searchAddress(value);

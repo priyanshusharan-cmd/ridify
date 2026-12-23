@@ -13,12 +13,14 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
-const rateLimit = require('express-rate-limit');
 const http = require('http');
 
 const authRoutes = require('./routes/auth');
 const rideRoutes = require('./routes/rides');
 const adminRoutes = require('./routes/admin');
+const { globalLimiter, rideLimiter } = require('./middleware/rateLimits');
+const { corsOrigin } = require('./utils/origins');
+const { sweepRides } = require('./utils/rideSweeper');
 
 const app = express();
 app.set('trust proxy', 1); // Trust first proxy (Render) to fix IP rate limiting
@@ -40,27 +42,10 @@ app.use(helmet({
 }));
 
 // ── CORS — strict check against ALLOWED_ORIGIN ──────────────────────────────
-const allowedOrigins = (process.env.ALLOWED_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean);
 app.use(cors({
-  origin: (origin, callback) => {
-    // No origin = server-to-server (curl, Postman etc)
-    // Requests without an Origin (Render health checks, curl, direct visits)
-    // aren't browser cross-origin requests, so CORS doesn't apply to them.
-    if (!origin) return callback(null, true);
-    if (process.env.NODE_ENV === 'production') {
-      if (!allowedOrigins.includes(origin)) {
-        return callback(new Error(`CORS: Origin '${origin}' not allowed`));
-      }
-      return callback(null, true);
-    }
-    // Development: allow if no restriction set, else match list
-    if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
-      return callback(null, true);
-    }
-    callback(new Error(`CORS: Origin '${origin}' not allowed`));
-  },
+  origin: corsOrigin,
   methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-email', 'x-admin-secret'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
   credentials: true,
 }));
 
@@ -74,47 +59,29 @@ app.use('/api', (req, res, next) => {
 });
 
 // ── Request logging ─────────────────────────────────────────────────────────
+// Paths contain email addresses and searches contain exact locations: log neither.
+morgan.token('url', (req) => req.originalUrl.split('?')[0].replace(/[^/]+(@|%40)[^/]+/gi, ':email'));
 app.use(morgan('dev', {
-  skip: (req) => req.path === '/health',
+  skip: (req) => req.path === '/health' || process.env.NODE_ENV === 'test',
 }));
 
-// ── Body parsing — 1 MB is sufficient for route payloads ───────────────────
-app.use(express.json({ limit: '1mb' }));
-
-// ── Global rate limiter — 200 requests per minute per IP ───────────────────
-const globalLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 200,
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: { xForwardedForHeader: false, ip: false },
-  message: { error: 'Too many requests, please slow down.' },
-});
+// ── Rate limiting — before parsing, so floods cost as little as possible ────
 app.use(globalLimiter);
 
-// ── Stricter limiter for auth endpoints ─────────────────────────────────────
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 1000,
-  keyGenerator: (req) => req.body?.email
-    ? `${req['ip']}_${req.body.email.toLowerCase()}`
-    : req['ip'],
-  validate: { xForwardedForHeader: false, ip: false },
-  message: { error: 'Too many auth attempts. Please wait 15 minutes.' },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-const rideLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 300,
-  keyGenerator: (req) => req.user?.email || req['ip'],
-  validate: { xForwardedForHeader: false, ip: false },
-  message: { error: 'Too many ride actions. Please slow down.' },
+// ── Body parsing — 1 MB is sufficient for route payloads ───────────────────
+const parseJson = express.json({ limit: '1mb' });
+app.use((req, res, next) => {
+  // ID photos are bigger; their route parses them after checking the login.
+  if (/^\/api\/auth\/user\/[^/]+\/upload-id\/?$/.test(req.path)) return next();
+  parseJson(req, res, (err) => {
+    req.body ??= {};
+    next(err);
+  });
 });
 
 // ── Setup Socket.IO ─────────────────────────────────────────────────────────
-const { io } = require('./config/socket')(server, app);
+const socketHelpers = require('./config/socket')(server, app);
+const { io } = socketHelpers;
 
 const PORT = process.env.PORT || 5001;
 
@@ -143,35 +110,39 @@ app.get('/api/config', (req, res) => {
   res.json({
     kMaxFieldLength: parseInt(process.env.MAX_FIELD_LENGTH) || 500,
     kMaxMessageLength: parseInt(process.env.CHAT_MAX_LENGTH) || 1000,
-    kMaxPriceRupees: parseInt(process.env.MAX_PRICE_RUPEES) || 99999,
+    // The same limit createRide enforces, so the app warns before posting.
+    kMaxPriceRupees: parseInt(process.env.MAX_FARE) || 9999,
     kMinRideDistanceKm: parseFloat(process.env.MIN_RIDE_DISTANCE_KM) || 1.5,
     kMaxRoutePoints: parseInt(process.env.MAX_ROUTE_POINTS) || 500,
     kDefaultSearchRadiusM: parseFloat(process.env.SEARCH_RADIUS_DEFAULT_M) || 2000,
   });
 });
-app.use('/api/auth', authLimiter, authRoutes);
+app.use('/api/auth', authRoutes);
 app.use('/api/rides', rideLimiter, rideRoutes);
 app.use('/api/admin', adminRoutes);
 
+app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
+
 // ── Global error handler ────────────────────────────────────────────────────
+const CLIENT_ERRORS = { 400: 'Invalid request.', 403: 'Not allowed.', 413: 'That file is too large.' };
 app.use((err, req, res, next) => {
-  logger.error('Unhandled error:', err.message || err);
   const status = err.status || err.statusCode || 500;
+  if (status >= 500) logger.error('Unhandled error:', err);
+  if (res.headersSent) return next(err);
   res.status(status).json({
-    error: process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err.message,
+    error: CLIENT_ERRORS[status] || (process.env.NODE_ENV === 'production' ? 'Internal server error' : err.message),
   });
 });
 
 // ── Graceful shutdown ───────────────────────────────────────────────────────
 const shutdown = (signal) => {
   logger.info(`${signal} received. Shutting down gracefully.`);
-  server.close(() => {
-    logger.info('HTTP server closed.');
+  // Closes the sockets and then the HTTP server; open sockets alone would keep it alive.
+  io.close(async () => {
+    await require('mongoose').disconnect().catch(() => {});
     process.exit(0);
   });
-  setTimeout(() => process.exit(1), 10000);
+  setTimeout(() => process.exit(1), 10000).unref();
 };
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
@@ -185,24 +156,11 @@ process.on('uncaughtException', (error) => {
   process.exit(1);
 });
 
-// ── Stale Ride Auto-Cleanup ─────────────────────────────────────────────────
-// Runs every 30 minutes. Cancels rides stuck in 'started' for more than 6 hours.
-const STALE_RIDE_THRESHOLD_MS = 6 * 60 * 60 * 1000; // 6 hours
-async function runStaleRideCleanup() {
-  try {
-    const Ride = require('./models/ride');
-    const cutoffTime = new Date(Date.now() - STALE_RIDE_THRESHOLD_MS);
-    const result = await Ride.updateMany(
-      { status: 'started', startedAt: { $lt: cutoffTime } },
-      { $set: { status: 'cancelled' } }
-    );
-    if (result.modifiedCount > 0) {
-      logger.warn(`[StaleRideCleanup] Auto-cancelled ${result.modifiedCount} stale ride(s) that were stuck in started state.`);
-    }
-  } catch (err) {
-    logger.error('[StaleRideCleanup] Error during cleanup:', err.message);
-  }
-}
+// ── Forgotten rides ─────────────────────────────────────────────────────────
+// The free Render instance restarts often, so the first run comes early.
+const FIRST_SWEEP_MS = 60 * 1000;
+const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
+const runSweep = () => sweepRides(socketHelpers).catch((err) => logger.error('[RideSweeper] Failed:', err));
 
 // ── Start ───────────────────────────────────────────────────────────────────
 let localIp = 'localhost';
@@ -216,11 +174,8 @@ for (const name in networkInterfaces) {
 if (require.main === module) {
   server.listen(PORT, '0.0.0.0', () => {
     logger.info(`🚀 Server running on http://${localIp}:${PORT}`);
-    // Start stale ride cleanup — first run after 5 min, then every 30 min
-    setTimeout(() => {
-      runStaleRideCleanup();
-      setInterval(runStaleRideCleanup, 30 * 60 * 1000);
-    }, 5 * 60 * 1000);
+    setTimeout(runSweep, FIRST_SWEEP_MS);
+    setInterval(runSweep, SWEEP_INTERVAL_MS);
   });
 }
 

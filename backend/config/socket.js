@@ -1,6 +1,8 @@
 const { Server } = require('socket.io');
 const Ride = require('../models/ride');
-const { verifyAccessToken } = require('../utils/jwt');
+const { HttpError } = require('../utils/httpError');
+const { corsOrigin } = require('../utils/origins');
+const { authenticateToken } = require('../utils/session');
 const logger = require('../utils/logger');
 const { viewRideFor, isRideMember, parseCoords } = require('../utils/rideHelpers');
 
@@ -8,6 +10,9 @@ const { viewRideFor, isRideMember, parseCoords } = require('../utils/rideHelpers
 // starts the ride nobody's position leaves their phone.
 const LIVE_STATUS = 'started';
 const LOCATION_MIN_INTERVAL_MS = 1500;
+// Per connection. Far above what the app sends, low enough to stop a flood.
+const MAX_EVENTS = 60;
+const EVENT_WINDOW_MS = 10 * 1000;
 const RIDE_LOOKUP_FIELDS = 'riderEmail passengers boardedPassengers droppedPassengers requests status';
 
 /** Attach a per-viewer view of payload.ride (if present). */
@@ -17,11 +22,11 @@ function viewPayloadFor(payload, viewerEmail) {
 }
 
 function initSocket(server, app) {
-  const allowedOrigin = process.env.ALLOWED_ORIGIN;
-  if (process.env.NODE_ENV === 'production' && !allowedOrigin) { throw new Error('FATAL: ALLOWED_ORIGIN must be set in production'); }
+  if (process.env.NODE_ENV === 'production' && !process.env.ALLOWED_ORIGIN) { throw new Error('FATAL: ALLOWED_ORIGIN must be set in production'); }
 
   const io = new Server(server, {
-    cors: { origin: allowedOrigin ? allowedOrigin : '*' },
+    cors: { origin: corsOrigin },
+    maxHttpBufferSize: 100 * 1024, // events are tiny; nothing needs the 1 MB default
     pingInterval: parseInt(process.env.SOCKET_PING_INTERVAL) || 25000, // 25s for mobile data tolerance
     pingTimeout: parseInt(process.env.SOCKET_PING_TIMEOUT) || 20000, // 20s timeout (more forgiving for mobile)
   });
@@ -42,15 +47,19 @@ function initSocket(server, app) {
   }
 
   /**
-   * Emit a ride event to everyone in the ride room, giving each socket only
-   * the view of the ride it is allowed to see (see viewRideFor).
+   * Emit a ride event to everyone in the ride room plus the given people, who
+   * may have lost room membership on a bad mobile connection. Every socket gets
+   * it once, with only the view of the ride it is allowed to see.
    */
-  function emitRideEvent(rideId, event, payload) {
+  function emitRideEvent(rideId, event, payload, emails = []) {
     if (!rideId) return;
+    const { rooms } = io.sockets.adapter;
+    const ids = new Set(rooms.get(rideId.toString()));
+    for (const email of emails) {
+      for (const id of rooms.get(email.toLowerCase()) || []) ids.add(id);
+    }
     // Synchronous so that a removeUserFromRide() right after still lets the
     // removed user receive this event (same semantics as io.to(room).emit).
-    const ids = io.sockets.adapter.rooms.get(rideId.toString());
-    if (!ids) return;
     for (const id of ids) {
       const s = io.sockets.sockets.get(id);
       if (s) s.emit(event, viewPayloadFor(payload, s.data?.userEmail));
@@ -60,11 +69,12 @@ function initSocket(server, app) {
   /**
    * Emit a ride event to the search room with no per-rider location data.
    * Members of the ride room are skipped; they get their own view above.
+   * `publicView` tells the app not to store it over the ride it already has.
    */
   function emitRidePublic(rideId, event, payload) {
     const room = io.to('global_search_room');
     const target = rideId ? room.except(rideId.toString()) : room;
-    target.emit(event, viewPayloadFor(payload, null));
+    target.emit(event, { ...viewPayloadFor(payload, null), publicView: true });
   }
 
   /**
@@ -85,33 +95,38 @@ function initSocket(server, app) {
     }
   }
 
+  /** Close every open connection of a user (account banned, deleted or signed out). */
+  function disconnectUser(userEmail) {
+    if (userEmail) io.in(userEmail.toLowerCase()).disconnectSockets(true);
+  }
+
+  const helpers = { io, emitToUser, joinUserToRide, removeUserFromRide, emitRideEvent, emitRidePublic, disconnectUser };
+
   // Attach io + helpers to req so routes can use them
   app.use((req, res, next) => {
-    req.io = io;
-    req.emitToUser = emitToUser;
-    req.joinUserToRide = joinUserToRide;
-    req.removeUserFromRide = removeUserFromRide;
-    req.emitRideEvent = emitRideEvent;
-    req.emitRidePublic = emitRidePublic;
+    Object.assign(req, helpers);
     next();
   });
 
   // =============================================
   // SOCKET AUTH MIDDLEWARE
   // =============================================
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token;
     if (!token || typeof token !== 'string' || token.trim() === '') {
       return next(new Error('Authentication required: provide a JWT token in handshake auth.token'));
     }
     try {
-      const payload = verifyAccessToken(token);
-      socket.userEmail = payload.email.trim().toLowerCase();
-      socket.userId = payload.id;
-      socket.data.userEmail = socket.userEmail;
+      const user = await authenticateToken(token);
+      socket.userEmail = user.email;
+      socket.data.userEmail = user.email;
       next();
     } catch (err) {
-      return next(new Error('Invalid or expired token. Please re-authenticate.'));
+      if (!(err instanceof HttpError)) logger.error('Socket auth lookup failed:', err);
+      const refusal = new Error('Invalid or expired token. Please re-authenticate.');
+      // The app refreshes its token only when the token is the problem.
+      refusal.data = { code: err instanceof HttpError ? (err.code || 'INVALID_TOKEN') : 'UNAVAILABLE' };
+      next(refusal);
     }
   });
 
@@ -121,38 +136,32 @@ function initSocket(server, app) {
 
   const locationUpdateCooldowns = new Map();
 
-  // Rate limiting removed per user request to allow connections from all networks
-
-  io.on('connection', async (socket) => {
+  io.on('connection', (socket) => {
     logger.info(`Socket connected: ${socket.id}`);
-
-    // userEmail is now guaranteed by middleware — no event needed
     const userEmail = socket.userEmail;
-    
-    // Join a personal room for this user to allow cross-device emits without maps
-    if (userEmail) {
-      socket.join(userEmail);
-    }
 
-    // Auto-join rooms for every ride this user is involved in
-    try {
-      const lowerUserEmail = userEmail ? userEmail.toLowerCase() : '';
-      const rides = await Ride.find({
-        status: { $in: ['available', 'accepted', 'full', 'started'] },
-        $or: [
-          { riderEmail: lowerUserEmail },
-          { passengers: lowerUserEmail },
-          { requests: lowerUserEmail },
-        ],
-      }, '_id');
-
-      for (const ride of rides) {
-        socket.join(ride._id.toString());
+    // Drop events from a connection that floods the server.
+    let windowStart = Date.now();
+    let eventCount = 0;
+    socket.use((event, next) => {
+      if (Date.now() - windowStart > EVENT_WINDOW_MS) {
+        windowStart = Date.now();
+        eventCount = 0;
       }
-      logger.info(`User ${userEmail} registered, joined ${rides.length} rooms`);
-    } catch (e) {
-      logger.error('Socket auto-join error:', e.message);
-    }
+      if (++eventCount <= MAX_EVENTS) next();
+    });
+
+    // A personal room lets us reach all of a user's devices.
+    socket.join(userEmail);
+
+    // Rejoin the rooms of every ride this user is involved in. Not awaited:
+    // events the app sends right after connecting must find their handlers.
+    Ride.find({
+      status: { $in: ['available', 'accepted', 'full', 'started'] },
+      $or: [{ riderEmail: userEmail }, { passengers: userEmail }, { requests: userEmail }],
+    }, '_id').then((rides) => {
+      for (const ride of rides) socket.join(ride._id.toString());
+    }).catch((e) => logger.error('Socket auto-join error:', e.message));
 
     // ── Explicit room management ───────────────────────────────────────
     // Only people who are part of the ride may join its room.
@@ -166,9 +175,7 @@ function initSocket(server, app) {
     });
 
     socket.on('leave_ride', (data) => {
-      if (data?.rideId) {
-        socket.leave(data.rideId);
-      }
+      if (typeof data?.rideId === 'string' && data.rideId !== userEmail) socket.leave(data.rideId);
     });
 
     // ── Global Search Room Management ──────────────────────────────────
@@ -254,7 +261,7 @@ function initSocket(server, app) {
     });
   });
 
-  return { io, emitToUser, joinUserToRide, removeUserFromRide, emitRideEvent, emitRidePublic };
+  return helpers;
 }
 
 module.exports = initSocket;

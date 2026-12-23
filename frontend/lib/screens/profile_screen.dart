@@ -7,9 +7,9 @@ import 'package:provider/provider.dart';
 import 'login_screen.dart';
 import 'home_screen.dart';
 import 'dart:convert';
-import '../core/user_provider.dart';
-import '../core/rides_provider.dart';
+import '../core/utils.dart';
 import '../services/auth_service.dart';
+import '../utils/snackbar_util.dart';
 
 import '../core/socket_service.dart';
 import '../core/theme_provider.dart';
@@ -22,6 +22,7 @@ class ProfileScreen extends StatefulWidget {
   final bool isAdmin;
   final String verificationStatus;
   final void Function(String)? onVerificationStatusChanged;
+  final VoidCallback? onProfileChanged;
 
   const ProfileScreen({
     super.key,
@@ -31,6 +32,7 @@ class ProfileScreen extends StatefulWidget {
     this.isAdmin = false,
     this.verificationStatus = 'none',
     this.onVerificationStatusChanged,
+    this.onProfileChanged,
   });
 
   @override
@@ -69,15 +71,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _fetchVerificationStatus() async {
-    final userProvider = Provider.of<UserProvider>(context, listen: false);
-    final ridesProvider = Provider.of<RidesProvider>(context, listen: false);
-
-    if (mounted) {
-      await Future.wait([
-        userProvider.fetchProfile(),
-        ridesProvider.fetchRides(),
-      ]);
-    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final cached = prefs.getString('verification_status');
@@ -101,16 +94,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _startVerification(ImageSource source) async {
-    final picker = ImagePicker();
-    final XFile? photo = await picker.pickImage(
-      source: source,
-      imageQuality: 70,
-      maxWidth: 1200,
-    );
-    if (photo == null) return;
-
-    setState(() => _isUploading = true);
+    final previousStatus = _verificationStatus;
     try {
+      final XFile? photo = await ImagePicker().pickImage(
+        source: source,
+        imageQuality: 70,
+        maxWidth: 1200,
+      );
+      if (photo == null || !mounted) return;
+      setState(() => _isUploading = true);
+
       // 1. Read image bytes and convert to base64
       final bytes = await photo.readAsBytes();
       final base64Data = base64Encode(bytes);
@@ -128,11 +121,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
         widget.onVerificationStatusChanged?.call('pending');
       }
     } catch (e) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('verification_status', 'none');
       if (mounted) {
-        setState(() => _verificationStatus = 'none');
-        widget.onVerificationStatusChanged?.call('none');
+        setState(() => _verificationStatus = previousStatus);
+        // The upload may have arrived even if the answer didn't
+        _fetchVerificationStatus();
         ScaffoldMessenger.of(context)
           ..clearSnackBars()
           ..showSnackBar(
@@ -187,9 +179,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     // Clear JWT tokens from secure storage
     await AuthService.logout(); // calls TokenService.clearTokens()
 
-    // Clear SharedPreferences session data
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.clear();
+    await AuthService.clearSavedProfile();
 
     // Dispose socket connection
     SocketService().dispose();
@@ -210,20 +200,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       await AuthService.deleteAccount(email);
 
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.clear();
+      await AuthService.clearSavedProfile();
 
       SocketService().dispose();
       HomeScreen.resetStartupAnimation();
 
       if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(builder: (_) => const LoginScreen()),
         (route) => false,
       );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
+      messenger
         ..clearSnackBars()
         ..showSnackBar(
           const SnackBar(
@@ -233,6 +222,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         );
     } catch (e) {
       debugPrint(e.toString());
+      if (mounted) SnackbarUtil.show(context, e.toString(), backgroundColor: Colors.red);
     }
   }
 
@@ -280,7 +270,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text("Edit $title"),
         content: TextField(
           controller: controller,
@@ -302,14 +292,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             onPressed: () async {
               final val = controller.text.trim();
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
               try {
                 final updated = await AuthService.updateProfile(
                   email,
                   name: title == 'Name' ? val : null,
                   age: title == 'Age' ? val : null,
                 );
-                onSave(val);
+                onSave((title == 'Name' ? updated['name'] : updated['age']) ?? val);
                 // Persist the updated name to SharedPreferences
                 final prefs = await SharedPreferences.getInstance();
                 if (title == 'Name') {
@@ -318,8 +308,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 if (title == 'Age') {
                   await prefs.setString('user_age', updated['age'] ?? val);
                 }
+                widget.onProfileChanged?.call();
               } catch (e) {
-                if (!context.mounted) return;
+                if (!mounted) return;
                 ScaffoldMessenger.of(context)
                   ..clearSnackBars()
                   ..showSnackBar(
@@ -493,13 +484,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  String getInitials(String name) {
-    List<String> parts = name.trim().split(" ");
-    if (parts.isEmpty) return "?";
-    if (parts.length == 1) return parts[0][0].toUpperCase();
-    return "${parts[0][0]}${parts[1][0]}".toUpperCase();
-  }
-
   @override
   Widget build(BuildContext context) {
     final bool isAdmin = widget.isAdmin;
@@ -582,7 +566,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 ? Colors.white
                                 : Colors.black,
                             child: Text(
-                              getInitials(fullName),
+                              initialsOf(fullName),
                               style: TextStyle(
                                 color: isDark ? Colors.black : Colors.white,
                                 fontSize: 28,

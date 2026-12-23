@@ -174,7 +174,7 @@ class RideStatusPanel extends StatelessWidget {
                     ),
                     child: Center(
                       child: Text(
-                        isAccepted ? (isDriver ? "G" : otherUserName.substring(0, 1).toUpperCase()) : "?",
+                        isAccepted ? (isDriver ? "G" : initialOf(otherUserName)) : "?",
                         style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
                       ),
                     ),

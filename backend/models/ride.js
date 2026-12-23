@@ -28,7 +28,7 @@ const RideSchema = new mongoose.Schema({
   vehicleType:    { type: String, required: true, enum: ['Bike', 'Sedan', 'SUV'] },
   totalSeats:     { type: Number, required: true, min: 1, max: 8 },
   availableSeats: Number,
-  routePath:      { type: [{ lat: Number, lng: Number }], required: true },
+  routePath:      { type: [new mongoose.Schema({ lat: Number, lng: Number }, { _id: false })], required: true },
   totalDistance: Number,
   routePreference:{ type: String, required: true, enum: ['flexible', 'shared_start', 'nonstop'], default: 'flexible' },
   riderDetails: {
@@ -108,6 +108,11 @@ RideSchema.index({ riderEmail: 1, status: 1 });
 RideSchema.index({ passengers: 1 });
 RideSchema.index({ requests: 1 });
 RideSchema.index({ droppedPassengers: 1 });
+// Every list a person can be in needs an index, or loading "my rides" scans them all.
+RideSchema.index({ boardedPassengers: 1 });
+RideSchema.index({ declined: 1 });
+RideSchema.index({ kicked: 1 });
+RideSchema.index({ cancelledRequests: 1 });
 RideSchema.index({ status: 1, expiresAt: 1 });
 RideSchema.index({ status: 1, vehicleType: 1, departureTime: 1 });
 // POLICY: Completed/cancelled rides are auto-deleted 30 days after last update.

@@ -11,6 +11,8 @@ import 'ride_history_screen.dart';
 import '../widgets/active_rides_tab.dart';
 
 import '../services/token_service.dart';
+import '../services/api_client.dart';
+import '../core/utils.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/home/action_card.dart';
 import '../widgets/home/earnings_display.dart';
@@ -247,9 +249,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       final profile = await AuthService.getProfile(widget.userEmail);
       if (mounted) {
         setState(() {
-          _userName = profile['name'];
-          _userAge = profile['age'];
-          _verificationStatus = profile['verificationStatus'];
+          _userName = profile['name'] ?? _userName;
+          _userAge = profile['age'] ?? '';
+          _verificationStatus = profile['verificationStatus'] ?? 'none';
         });
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('user_name', _userName);
@@ -263,15 +265,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   Future<void> _initSocket() async {
     final accessToken = await TokenService.getAccessToken();
-    if (accessToken == null) return; // Not logged in
+    if (accessToken == null || !mounted) return; // Not logged in
     
     final socketService = SocketService();
+    socketService.onTokenRejected = ApiClient.renewAfterSocketRejection;
     socketService.registerUser(widget.userEmail, accessToken); // Pass token
 
     // Helper to safely extract and deep-convert ride data from socket payloads
     Map<String, dynamic>? rideFromEvent(dynamic data) {
       if (data == null) return null;
       final map = SocketService.deepConvertMap(data);
+      // Search-results view of a ride: it would hide that it is one of ours
+      if (map['publicView'] == true) return null;
       if (map['ride'] != null) return SocketService.deepConvertMap(map['ride']);
       return null;
     }
@@ -291,6 +296,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _onSocket('ride_cancelled', (data) {
       final ride = rideFromEvent(data);
       if (ride != null) _upsertRide(ride);
+      // Deleted by an admin: there is no ride left to show
+      if (data is Map && data['adminDeleted'] == true) fetchRides();
     });
     // ride_updated: fired when ride state changes (e.g., after decline) — keeps driver's UI in sync
     _onSocket('ride_updated', (data) {
@@ -318,7 +325,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             if (rideId != null && !navigatedRides.contains(rideId)) {
               navigatedRides.add(rideId);
               if (navigatorKey.currentState != null) {
-                int fare = (map['fare'] as num?)?.toInt() ?? 0;
+                final int fare = totalFareOf(ride['riderDetails']?[myEmailLower], fallback: (map['fare'] as num?)?.toInt() ?? 0);
                 navigatorKey.currentState!.push(MaterialPageRoute(
                   builder: (_) => RiderCompletingScreen(
                     isDriver: false, rideId: rideId, myName: _userName, myEmail: widget.userEmail, fareAmount: fare, initialRideData: ride
@@ -368,7 +375,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _onSocket('ride_ended', (data) {
       if (data != null) {
         final map = SocketService.deepConvertMap(data);
-        final ride = map['ride'] != null ? SocketService.deepConvertMap(map['ride']) : null;
+        final ride = rideFromEvent(data);
+        if (map['publicView'] == true) return;
         if (ride != null) {
           _upsertRide(ride);
           final driverEmail = ride['riderEmail']?.toString().toLowerCase().trim();
@@ -394,7 +402,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   final riderDetails = ride['riderDetails'] as Map?;
                   final uemailDot = myEmailLower.replaceAll('.', '_dot_');
                   final details = riderDetails?[myEmailLower] ?? riderDetails?[uemailDot];
-                  int fare = (details?['fare'] as num?)?.toInt() ?? (ride['fare'] as num?)?.toInt() ?? 0;
+                  final int fare = totalFareOf(details, fallback: (ride['fare'] as num?)?.toInt() ?? 0);
                   
                   navigatorKey.currentState!.pushAndRemoveUntil(MaterialPageRoute(
                     builder: (_) => RiderCompletingScreen(
@@ -504,6 +512,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         onVerificationStatusChanged: (status) {
           if (mounted) setState(() => _verificationStatus = status);
         },
+        onProfileChanged: _fetchProfile,
       ),
     ];
 
@@ -596,7 +605,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           // Driver earnings
           for (final p in dropped) {
             if (riderDetails != null && riderDetails[p] != null) {
-              totalEarnings += (riderDetails[p]['fare'] as num?)?.toDouble() ?? 0.0;
+              totalEarnings += totalFareOf(riderDetails[p]);
             } else {
               final Map? allocations = ride['seatAllocations'] as Map?;
               final int seats = (allocations?[p] as num?)?.toInt() ?? 1;
@@ -609,7 +618,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           final details = riderDetails?[lowerUserEmail] ?? riderDetails?[uemailDot];
           
           if (details != null && details['fare'] != null) {
-            totalSpending += (details['fare'] as num?)?.toDouble() ?? 0.0;
+            totalSpending += totalFareOf(details);
           } else {
             final Map? allocations = ride['seatAllocations'] as Map?;
             final int mySeats = (allocations?[lowerUserEmail] as num?)?.toInt() ?? 1;

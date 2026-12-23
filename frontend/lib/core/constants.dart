@@ -28,7 +28,7 @@ int kMaxFieldLength = 500;
 int kMaxMessageLength = 1000;
 
 /// Maximum price in rupees (prevents absurd fare entry)
-int kMaxPriceRupees = 99999;
+int kMaxPriceRupees = 9999;
 
 /// Minimum ride distance in km
 double kMinRideDistanceKm = 1.5;
@@ -38,6 +38,9 @@ int kMaxRoutePoints = 500;
 
 /// Default search radius in meters
 double kDefaultSearchRadiusM = 1000;
+
+/// How far ahead a ride can be scheduled (enforced by the backend)
+const int kMaxDaysAhead = 7;
 
 /// Standard HTTP request timeout
 const Duration kHttpTimeout = Duration(seconds: 15);

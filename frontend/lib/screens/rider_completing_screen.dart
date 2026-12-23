@@ -29,7 +29,7 @@ class RiderCompletingScreen extends StatefulWidget {
 }
 
 class _RiderCompletingScreenState extends State<RiderCompletingScreen> {
-  bool isPaid = false;
+  bool _isSaving = false;
   Map<String, dynamic>? rideData;
   bool isLoading = true;
 
@@ -63,29 +63,24 @@ class _RiderCompletingScreenState extends State<RiderCompletingScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    if (widget.rideId.isNotEmpty) SocketService().leaveRide(widget.rideId);
+    super.dispose();
+  }
+
   Future<void> markAsPaid() async {
-    bool success = false;
-    bool alreadyPaid = false;
+    if (_isSaving) return;
+    _isSaving = true;
     try {
       await RideService.markPaid(widget.rideId, widget.myEmail);
-      success = true;
-      setState(() {
-        isPaid = true;
-      });
     } catch (e) {
       debugPrint("Error: $e");
-      String errorMsg = e.toString().replaceAll("Exception: ", "");
-      if (errorMsg.contains("already paid")) {
-        alreadyPaid = true;
-      }
-      if (mounted) {
-        SnackbarUtil.show(context, errorMsg);
-      }
-    } finally {
-      if (mounted && (success || alreadyPaid)) {
-        Navigator.of(context).popUntil((route) => route.isFirst);
-      }
+      if (mounted) SnackbarUtil.show(context, e.toString());
     }
+    // Leave even if it failed. An unpaid ride stays under Activity, where
+    // tapping it opens this screen again.
+    if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   @override

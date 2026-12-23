@@ -50,7 +50,9 @@ class RideHistoryScreen extends StatelessWidget {
       bool amIRider = getLowerList('passengers').contains(uemail) ||
           getLowerList('boardedPassengers').contains(uemail) ||
           getLowerList('droppedPassengers').contains(uemail) ||
-          isCancelledRequest || isDeclined || isKicked;
+          isCancelledRequest || isDeclined || isKicked ||
+          // Asked, but the offer expired before the driver answered
+          (isExpired && getLowerList('requests').contains(uemail));
 
       return isFinished && (amIDriver || amIRider);
     }).toList();

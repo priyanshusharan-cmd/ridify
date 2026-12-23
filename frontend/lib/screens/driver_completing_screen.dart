@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'dart:convert';
 import '../services/ride_service.dart';
 import '../services/api_client.dart';
+import '../core/utils.dart';
 import '../widgets/completion/success_icon.dart';
 import '../widgets/completion/trip_summary_card.dart';
 import '../widgets/completion/performance_card.dart';
@@ -121,9 +122,9 @@ class _DriverCompletingScreenState extends State<DriverCompletingScreen> {
     int totalEarnings = 0;
     List<Map<String, dynamic>> earningsList = [];
     for (var p in allInRide) {
-      int fare = (rideData?['riderDetails']?[p]?['fare'] as num?)?.toInt() ?? 0;
+      final int fare = totalFareOf(rideData?['riderDetails']?[p]);
       String name = rideData?['riderDetails']?[p]?['riderName'] ?? p.toString();
-      bool isVerified = rideData?['riderDetails']?[p]?['riderVerificationStatus'] == 'verified';
+      bool isVerified = rideData?['riderDetails']?[p]?['verificationStatus'] == 'verified';
       earningsList.add({'name': name, 'fare': fare, 'isVerified': isVerified});
       totalEarnings += fare;
     }

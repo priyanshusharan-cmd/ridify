@@ -40,8 +40,6 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
   TimeOfDay? _selectedTime;
   bool _scheduleLater = false;
 
-  final String serverUrl = "$kBaseUrl/api/rides";
-
   int getMaxSeats() {
     if (selectedVehicle == 'Bike') return 1;
     if (selectedVehicle == 'Sedan') return 4;
@@ -92,45 +90,45 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
     return result;
   }
 
+  /// Counts route requests, so a slow answer for an old choice is ignored.
+  int _routeRequest = 0;
+
+  /// The old route no longer belongs to the chosen locations.
+  void _clearRoute() {
+    _routeRequest++;
+    routePath = [];
+    totalDistance = 0.0;
+  }
+
   Future<void> fetchRoute() async {
+    _clearRoute();
     if (pickupLat == null || destLat == null) return;
-    try {
-      final distance = const Distance();
-      final straightLineDistance = distance.as(
-          LengthUnit.Kilometer,
-          LatLng(pickupLat!, pickupLng!),
-          LatLng(destLat!, destLng!));
-      // Short trips get a detailed route; long trips get a simplified one
-      // so the OSRM response stays small.
-      final overview = straightLineDistance > 50 ? 'simplified' : 'full';
-      final route = await LocationService.fetchOsrmRoute(
-        pickupLng!, pickupLat!, destLng!, destLat!, overview: overview
-      );
-      
-      if (route != null) {
-        setState(() {
-          totalDistance = route['distance'] / 1000.0; // in km
-          final coordinates = route['geometry']['coordinates'] as List;
-          final raw = coordinates
-              .map<Map<String, dynamic>>(
-                  (c) => {"lng": c[0], "lat": c[1]})
-              .toList();
-          routePath = _downsample(raw, _maxRoutePoints);
-        });
-      } else {
-        if (mounted) {
-          SnackbarUtil.show(context, "Could not fetch route. Try again.", backgroundColor: Colors.orange);
-        }
-      }
-    } catch (e) {
-      debugPrint("Failed to fetch route: $e");
-      if (mounted) {
-        SnackbarUtil.show(context, 
-                e.toString().contains('TimeoutException')
-                    ? "Route fetch timed out. Please try again."
-                    : "Could not fetch route. Check your connection.", backgroundColor: Colors.orange);
-      }
+    final request = _routeRequest;
+    final straightLineDistance = const Distance().as(
+        LengthUnit.Kilometer,
+        LatLng(pickupLat!, pickupLng!),
+        LatLng(destLat!, destLng!));
+    // Short trips get a detailed route; long trips get a simplified one
+    // so the OSRM response stays small.
+    final overview = straightLineDistance > 50 ? 'simplified' : 'full';
+    final route = await LocationService.fetchOsrmRoute(
+      pickupLng!, pickupLat!, destLng!, destLat!, overview: overview
+    );
+    if (!mounted || request != _routeRequest) return;
+
+    if (route == null) {
+      SnackbarUtil.show(context, "Could not fetch route. Try again.", backgroundColor: Colors.orange);
+      return;
     }
+    setState(() {
+      totalDistance = route['distance'] / 1000.0; // in km
+      final coordinates = route['geometry']['coordinates'] as List;
+      final raw = coordinates
+          .map<Map<String, dynamic>>(
+              (c) => {"lng": c[0], "lat": c[1]})
+          .toList();
+      routePath = _downsample(raw, _maxRoutePoints);
+    });
   }
 
   Future<void> _selectLater(BuildContext context) async {
@@ -195,7 +193,7 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
       context: context,
       initialDate: DateTime.now(),
       firstDate: DateTime.now(),
-      lastDate: DateTime(2100),
+      lastDate: DateTime.now().add(const Duration(days: kMaxDaysAhead)),
       builder: (context, child) {
         final isDark = Theme.of(context).brightness == Brightness.dark;
         return Theme(
@@ -240,11 +238,6 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
       return;
     }
 
-    if (totalDistance < kMinRideDistanceKm) {
-      SnackbarUtil.show(context, "Ride must be at least $kMinRideDistanceKm km long.", backgroundColor: Colors.orange);
-      return;
-    }
-
     if (pickupLat == destLat && pickupLng == destLng) {
       SnackbarUtil.show(context, "Pickup and destination cannot be the same!", backgroundColor: Colors.red);
       return;
@@ -256,25 +249,28 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
       return;
     }
 
-    if (routePath.isEmpty) {
-      SnackbarUtil.show(context, "Route not loaded yet. Please wait or re-select locations.", backgroundColor: Colors.orange);
+    setState(() => isPosting = true);
+    // The route may have failed to load earlier (bad connection): try again
+    if (routePath.isEmpty) await fetchRoute();
+    if (!mounted) return;
+    if (routePath.isEmpty || totalDistance < kMinRideDistanceKm) {
+      setState(() => isPosting = false);
+      if (routePath.isNotEmpty) {
+        SnackbarUtil.show(context, "Ride must be at least $kMinRideDistanceKm km long.", backgroundColor: Colors.orange);
+      }
       return;
     }
 
-    setState(() => isPosting = true);
-
     DateTime dateToUse = _selectedDate ?? DateTime.now();
     TimeOfDay timeToUse = _selectedTime ?? TimeOfDay.now();
-
-    String timeString = "${dateToUse.day}/${dateToUse.month}/${dateToUse.year} at ${timeToUse.format(context)}";
-
     DateTime dt = DateTime(dateToUse.year, dateToUse.month, dateToUse.day, timeToUse.hour, timeToUse.minute);
-    
-    // Snap past time to 'Now'
+
+    // Snap past time to 'Now', also in the time that riders see
     if (dt.isBefore(DateTime.now())) {
       dt = DateTime.now();
     }
-    
+
+    String timeString = "${dt.day}/${dt.month}/${dt.year} at ${TimeOfDay.fromDateTime(dt).format(context)}";
     int departureEpoch = dt.millisecondsSinceEpoch;
 
     try {
@@ -313,7 +309,7 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
     } catch (e) {
       debugPrint("Error: $e");
       if (mounted) {
-        SnackbarUtil.show(context, "Failed to connect. Check your internet.", backgroundColor: Colors.red);
+        SnackbarUtil.show(context, e.toString(), backgroundColor: Colors.red);
       }
     } finally {
       if (mounted) setState(() => isPosting = false);
@@ -437,6 +433,10 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
                           });
                           fetchRoute();
                         },
+                        onEdited: () {
+                          pickupLat = pickupLng = null;
+                          _clearRoute();
+                        },
                       ),
                       Divider(height: 1, color: Theme.of(context).dividerColor),
                       AddressSearchWidget(
@@ -469,6 +469,10 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
                             destLng = lon;
                           });
                           fetchRoute();
+                        },
+                        onEdited: () {
+                          destLat = destLng = null;
+                          _clearRoute();
                         },
                       ),
                     ],

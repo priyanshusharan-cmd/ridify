@@ -22,7 +22,14 @@ const {
   getDriverStats
 } = require('../controllers/rideController');
 
+const { isValidObjectId } = require('../utils/validators');
+
 const router = express.Router();
+
+router.param('id', (req, res, next, id) => {
+  if (!isValidObjectId(id)) return res.status(400).json({ error: 'Invalid ride ID.' });
+  next();
+});
 
 // ── Search rides ─────────────────────────────────────────────────────────────
 router.get('/search', authenticate, searchRides);
@@ -33,7 +40,7 @@ router.get('/:id', authenticate, getRideById);
 // ── Create ride — join driver into room ──────────────────────────────────────
 router.post('/', authenticate, createRide);
 
-// ── Cancel ride — PATCH with body (callerEmail + status) ─────────────────────
+// ── Cancel ride — driver or admin ────────────────────────────────────────────
 router.patch('/cancel/:id', authenticate, cancelRide);
 
 // ── Wipe all — global broadcast (admin only) ────────────────────────────────
@@ -54,7 +61,7 @@ router.patch('/kick/:id/:passengerEmail', authenticate, kickPassenger);
 // ── Driver arrived — scoped emit ─────────────────────────────────────────────
 router.patch('/arrive/:id/:passengerEmail', authenticate, driverArrived);
 
-// ── Board passenger — scoped emit ────────────────────────────────────────────
+// ── Board passenger — the passenger themselves or the driver ────────────────
 router.patch('/board/:id/:passengerEmail', authenticate, boardPassenger);
 
 // ── Drop-off passenger — scoped emit ─────────────────────────────────────────

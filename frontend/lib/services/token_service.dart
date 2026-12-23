@@ -7,10 +7,17 @@ class TokenService {
   static const _accessKey = 'access_token';
   static const _refreshKey = 'refresh_token';
 
+  // Kept in memory after the first read: the keychain can't be read while the
+  // phone is locked, and an unreadable token must not look like a signed-out user.
+  static String? _access;
+  static String? _refresh;
+
   static Future<void> saveTokens({
     required String accessToken,
     required String refreshToken,
   }) async {
+    _access = accessToken;
+    _refresh = refreshToken;
     try {
       await Future.wait([
         _storage.write(key: _accessKey, value: accessToken),
@@ -21,23 +28,22 @@ class TokenService {
     }
   }
 
-  static Future<String?> getAccessToken() async {
-    try {
-      return await _storage.read(key: _accessKey).timeout(const Duration(seconds: 2));
-    } catch (e) {
-      return null;
-    }
-  }
+  static Future<String?> getAccessToken() async => _access ??= await _read(_accessKey);
 
-  static Future<String?> getRefreshToken() async {
+  static Future<String?> getRefreshToken() async => _refresh ??= await _read(_refreshKey);
+
+  static Future<String?> _read(String key) async {
     try {
-      return await _storage.read(key: _refreshKey).timeout(const Duration(seconds: 2));
+      final value = await _storage.read(key: key).timeout(const Duration(seconds: 2));
+      return value == null || value.isEmpty ? null : value;
     } catch (e) {
       return null;
     }
   }
 
   static Future<void> clearTokens() async {
+    _access = null;
+    _refresh = null;
     try {
       await Future.wait([
         _storage.delete(key: _accessKey),
@@ -48,21 +54,21 @@ class TokenService {
     }
   }
 
-  static Future<bool> hasValidToken() async {
-    final token = await getAccessToken();
+  /// True while the user can stay signed in: either the access token is still
+  /// good, or the refresh token can get a new one.
+  static Future<bool> hasSession() async =>
+      isUsable(await getAccessToken()) || isUsable(await getRefreshToken());
+
+  /// Checks the expiry of a JWT (no verification — the server verifies).
+  static bool isUsable(String? token) {
     if (token == null) return false;
     try {
-      // Decode JWT payload (no verification — server verifies)
       final parts = token.split('.');
       if (parts.length != 3) return false;
-      final payload = parts[1];
-      final padded = payload.padRight(
-        payload.length + (4 - payload.length % 4) % 4, '=');
-      final decoded = String.fromCharCodes(base64Url.decode(padded));
-      final Map<String, dynamic> json = jsonDecode(decoded);
-      final exp = json['exp'] as int?;
+      final payload = utf8.decode(base64Url.decode(base64Url.normalize(parts[1])));
+      final exp = (jsonDecode(payload) as Map<String, dynamic>)['exp'] as int?;
       if (exp == null) return false;
-      // Consider token expired 60s early to allow refresh
+      // Consider the token expired 60s early to allow refresh
       return DateTime.fromMillisecondsSinceEpoch(exp * 1000)
           .isAfter(DateTime.now().add(const Duration(seconds: 60)));
     } catch (_) {

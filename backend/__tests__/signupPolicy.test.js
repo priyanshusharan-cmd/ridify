@@ -41,7 +41,7 @@ test('admin sees the environment default and can explicitly disable it', async (
   expect((await call(admin.getSignupDomains)).data).toEqual({ enabled: false, domains: ['bmsc.ac.in'] });
   jest.spyOn(User, 'findOne').mockResolvedValue(null);
   jest.spyOn(Otp, 'findOne').mockResolvedValue(null);
-  jest.spyOn(Otp, 'create').mockResolvedValue({});
+  jest.spyOn(Otp, 'findOneAndUpdate').mockResolvedValue({});
   expect((await call(auth.requestSignupOtp, { email: 'new@yahoo.com' })).code).toBe(200);
   expect(sendOtpEmail).toHaveBeenCalledTimes(1);
 });
@@ -57,7 +57,7 @@ test('first list edit preserves the active restriction, with exact, normalized d
   expect(sendOtpEmail).not.toHaveBeenCalled();
   jest.spyOn(User, 'findOne').mockResolvedValue(null);
   jest.spyOn(Otp, 'findOne').mockResolvedValue(null);
-  jest.spyOn(Otp, 'create').mockResolvedValue({});
+  jest.spyOn(Otp, 'findOneAndUpdate').mockResolvedValue({});
   for (const email of ['a@GMAIL.COM', 'a@bmsc.ac.in']) {
     expect((await call(auth.requestSignupOtp, { email })).code).toBe(200);
   }
@@ -67,7 +67,7 @@ test('a previous user outside the list can log in without reading domain setting
   const password = 'password123';
   const user = { _id: '123', email, password: await bcrypt.hash(password, 4) };
   jest.spyOn(User, 'findOne').mockReturnValue({ select: async () => user });
-  jest.spyOn(User, 'findByIdAndUpdate').mockResolvedValue(user);
+  jest.spyOn(User, 'updateOne').mockResolvedValue({});
   const result = await call(auth.login, { email, password });
   expect(result.code).toBe(200);
   expect(result.data.accessToken).toBeTruthy();

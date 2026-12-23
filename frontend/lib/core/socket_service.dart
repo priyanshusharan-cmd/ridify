@@ -17,6 +17,11 @@ class SocketService {
   final Map<String, List<void Function(dynamic)>> _eventListeners = {};
   Timer? _healthCheckTimer;
   final List<Function> _reconnectCallbacks = [];
+  bool _searchRoomJoined = false;
+  bool _hasConnectedBefore = false;
+
+  /// Called when the server refuses our token, so it can be renewed.
+  Future<void> Function()? onTokenRejected;
 
   /// The single shared socket. Created lazily on first access.
   io.Socket get socket {
@@ -44,22 +49,22 @@ class SocketService {
 
     s.onConnect((_) {
       debugPrint('🔌 Socket connected: ${s.id}');
-      // Re-register user on reconnect
-      if (_userEmail != null) {
-        s.emit('register_user', {'userEmail': _userEmail});
-      }
-      // Re-join all ride rooms on reconnect
+      // Rooms don't survive a reconnect
       for (final rideId in _joinedRidesCount.keys) {
         s.emit('join_ride', {'rideId': rideId});
       }
+      if (_searchRoomJoined) s.emit('join_global_search_room');
+      // Events sent while we were away are lost, so screens reload. This also
+      // covers a socket we replaced ourselves (app resumed, new token).
+      if (_hasConnectedBefore) refreshListeners();
+      _hasConnectedBefore = true;
     });
 
     s.onDisconnect((_) => debugPrint('🔌 Socket disconnected'));
-    s.onReconnect((_) {
-      debugPrint('🔌 Socket reconnected');
-      for (final callback in _reconnectCallbacks) {
-        callback();
-      }
+    s.onConnectError((e) {
+      final details = e is Map ? e['data'] : null;
+      final code = details is Map ? details['code'] : null;
+      if (code != null && code != 'UNAVAILABLE') onTokenRejected?.call();
     });
     s.onError((e) => debugPrint('❌ Socket Error: $e'));
 
@@ -121,6 +126,13 @@ class SocketService {
     }
   }
 
+  /// Ask every open screen to reload its data from the server.
+  void refreshListeners() {
+    for (final callback in List.of(_reconnectCallbacks)) {
+      callback();
+    }
+  }
+
   void addReconnectCallback(Function callback) {
     if (!_reconnectCallbacks.contains(callback)) {
       _reconnectCallbacks.add(callback);
@@ -149,7 +161,7 @@ class SocketService {
       count--;
       if (count == 0) {
         _joinedRidesCount.remove(rideId);
-        socket.emit('leave_ride', {'rideId': rideId});
+        _socket?.emit('leave_ride', {'rideId': rideId});
       } else {
         _joinedRidesCount[rideId] = count;
       }
@@ -158,12 +170,14 @@ class SocketService {
 
   /// Join the global search room to receive broadcasted ride updates.
   void joinGlobalSearch() {
+    _searchRoomJoined = true;
     socket.emit('join_global_search_room');
   }
 
   /// Leave the global search room.
   void leaveGlobalSearch() {
-    socket.emit('leave_global_search_room');
+    _searchRoomJoined = false;
+    _socket?.emit('leave_global_search_room');
   }
 
   /// Full cleanup (e.g., on logout).
@@ -179,34 +193,35 @@ class SocketService {
     _joinedRidesCount.clear();
     _eventListeners.clear();
     _reconnectCallbacks.clear();
+    _searchRoomJoined = false;
+    _hasConnectedBefore = false;
+    onTokenRejected = null;
     _userEmail = null;
     _accessToken = null;
   }
+
   void updateAccessToken(String newAccessToken) {
     if (_accessToken == newAccessToken) return;
     _accessToken = newAccessToken;
-    if (_socket != null) {
-      _socket!.disconnect();
-      _socket!.dispose();
-      _socket = null;
-      if (_userEmail != null) {
-         Future.delayed(const Duration(milliseconds: 300), () => socket.connect());
-      }
-    }
+    if (_socket != null) _replaceSocket();
   }
 
   /// Force reconnect socket (e.g., when app resumes from background on mobile data)
   void forceReconnect() {
     if (_socket != null && !_socket!.connected) {
       debugPrint('🔌 Forcing socket reconnection...');
-      _socket!.disconnect();
-      _socket!.dispose();
-      _socket = null;
-      // Re-create and connect
-      if (_userEmail != null && _accessToken != null) {
-        Future.delayed(const Duration(milliseconds: 200), () => socket.connect());
-      }
+      _replaceSocket();
     }
+  }
+
+  void _replaceSocket() {
+    _socket!.disconnect();
+    _socket!.dispose();
+    _socket = null;
+    Future.delayed(const Duration(milliseconds: 200), () {
+      // The user may have signed out in the meantime.
+      if (_userEmail != null && _accessToken != null && !socket.connected) socket.connect();
+    });
   }
 
   /// Recursively converts all nested [Map<dynamic, dynamic>] (from socket.io JSON

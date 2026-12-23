@@ -8,9 +8,6 @@ import 'map_picker_screen.dart';
 import 'available_rides_screen.dart';
 import '../services/ride_service.dart';
 import '../services/location_service.dart';
-import 'package:provider/provider.dart';
-import '../core/user_provider.dart';
-import '../core/rides_provider.dart';
 
 class FindRideScreen extends StatefulWidget {
   final String userName;
@@ -39,8 +36,6 @@ class _FindRideScreenState extends State<FindRideScreen> {
   double? destLat;
   double? destLng;
 
-  final String serverUrl = "$kBaseUrl/api/rides/search";
-
   @override
   void initState() {
     super.initState();
@@ -50,19 +45,15 @@ class _FindRideScreenState extends State<FindRideScreen> {
   Future<void> _autofillLocation() async {
     try {
       final position = await LocationService.getCurrentPosition();
-      if (position != null && mounted) {
-        setState(() {
-          pickupLat = position.latitude;
-          pickupLng = position.longitude;
-        });
-
-        final displayName = await LocationService.reverseGeocode(position.latitude, position.longitude);
-        if (displayName != null && mounted) {
-          setState(() {
-            pickupController.text = displayName;
-          });
-        }
-      }
+      if (position == null) return;
+      final displayName = await LocationService.reverseGeocode(position.latitude, position.longitude);
+      // GPS can take a while: never replace a pickup the user chose meanwhile
+      if (!mounted || pickupLat != null || pickupController.text.isNotEmpty) return;
+      setState(() {
+        pickupController.text = displayName ?? "Current location";
+        pickupLat = position.latitude;
+        pickupLng = position.longitude;
+      });
     } catch (e) {
       debugPrint("Autofill Error: $e");
     }
@@ -154,7 +145,7 @@ class _FindRideScreenState extends State<FindRideScreen> {
       context: context,
       initialDate: DateTime.now(),
       firstDate: DateTime.now(),
-      lastDate: DateTime(2100),
+      lastDate: DateTime.now().add(const Duration(days: kMaxDaysAhead)),
       builder: (context, child) {
         final isDark = Theme.of(context).brightness == Brightness.dark;
         return Theme(
@@ -212,10 +203,6 @@ class _FindRideScreenState extends State<FindRideScreen> {
     }
 
     setState(() => isSearching = true);
-    if (mounted) {
-      Provider.of<UserProvider>(context, listen: false).fetchProfile();
-      Provider.of<RidesProvider>(context, listen: false).fetchRides();
-    }
 
     try {
       DateTime dateToSearch = _selectedDate ?? DateTime.now();
@@ -370,6 +357,7 @@ class _FindRideScreenState extends State<FindRideScreen> {
                              pickupLng = lon;
                           });
                         },
+                        onEdited: () => pickupLat = pickupLng = null,
                       ),
                       Divider(height: 1, color: Theme.of(context).dividerColor),
                       AddressSearchWidget(
@@ -401,6 +389,7 @@ class _FindRideScreenState extends State<FindRideScreen> {
                             destLng = lon;
                           });
                         },
+                        onEdited: () => destLat = destLng = null,
                       ),
                     ],
                   ),

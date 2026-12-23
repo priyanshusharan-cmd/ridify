@@ -17,9 +17,7 @@ jest.mock('../models/ride', () => ({
   }),
   findById: jest.fn((id) => ({ lean: async () => mockRides.get(id) || null })),
 }));
-jest.mock('../utils/jwt', () => ({
-  verifyAccessToken: (token) => ({ email: token, id: token }),
-}));
+jest.mock('../utils/session', () => ({ authenticateToken: async (token) => ({ email: token, id: token }) }));
 jest.mock('../utils/logger', () => ({ info: () => {}, error: () => {}, warn: () => {} }));
 
 const initSocket = require('../config/socket');
@@ -159,8 +157,9 @@ describe('ride broadcasts', () => {
 
   test('public view has no per-rider locations and no chat', () => {
     const pub = viewRideFor(fullRide(), null);
-    expect(pub.riderDetails[P1].pickupLat).toBeUndefined();
     expect(pub.chatMessages).toBeUndefined();
+    expect(pub.riderDetails).toEqual({ 'rider-1': { seats: 1 }, 'rider-2': { seats: 1 } });
+    expect(JSON.stringify(pub)).not.toContain('@');
   });
 
   test('room broadcast is filtered per socket', async () => {

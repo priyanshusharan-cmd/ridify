@@ -1,434 +1,366 @@
-const logger = require('../utils/logger');
 const bcrypt = require('bcrypt');
+const logger = require('../utils/logger');
 const User = require('../models/user');
+const Ride = require('../models/ride');
 const OtpVerification = require('../models/OtpVerification');
-const { isValidEmail, MAX_FIELD_LENGTH } = require('../utils/validators');
-const { signAccessToken, signRefreshToken } = require('../utils/jwt');
+const { isValidEmail, cleanText, parseAge, MAX_FIELD_LENGTH } = require('../utils/validators');
+const { HttpError, handle } = require('../utils/httpError');
+const { issueSession, refreshSession, endSession, revokeAllSessions } = require('../utils/session');
+const { removeUserFromAllRides, updateUserInRides } = require('../utils/accountCleanup');
 const { sendOtpEmail } = require('../utils/emailjs');
-const { generateOtp } = require('../utils/otpGenerator');
+const { OTP_TTL_MS, MAX_OTP_ATTEMPTS, generateOtp, hashOtp } = require('../utils/otpGenerator');
 const { getSignupDomainPolicy, isEmailAllowedBy, domainRejectionMessage } = require('../utils/signupDomains');
 
 const BCRYPT_ROUNDS = parseInt(process.env.BCRYPT_ROUNDS) || 12;
 const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
+const ID_UPLOAD_TIMEOUT_MS = 45 * 1000;
 
-const crypto = require('crypto');
-function hashOtp(otp) {
-  return crypto.createHash('sha256').update(String(otp)).digest('hex');
+const normalizeEmail = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
+
+const publicUser = (user) => ({
+  id: user._id,
+  name: user.name,
+  age: user.age,
+  email: user.email,
+  isAdmin: ADMIN_EMAILS.includes(user.email),
+  verificationStatus: user.verificationStatus || 'none',
+});
+
+/** People may only act on their own account. */
+const requireSelf = (req, message) => {
+  if (req.user.email !== normalizeEmail(req.params.email)) throw new HttpError(403, message);
+};
+
+const requireCooldownOver = (lastSentAt) => {
+  const waitMs = lastSentAt ? OTP_TTL_MS - (Date.now() - lastSentAt.getTime()) : 0;
+  if (waitMs > 0) {
+    throw new HttpError(429, `Please wait ${Math.ceil(waitMs / 60000)} minute(s) before requesting another OTP.`);
+  }
+};
+
+async function deliverOtp(email, otp) {
+  try {
+    await sendOtpEmail(email, otp);
+  } catch (err) {
+    if (err.code !== 'OTP_DELIVERY_UNAVAILABLE') throw err;
+    logger.error(err.message);
+    throw new HttpError(
+      503,
+      'We couldn’t send your code. Email delivery is temporarily unavailable. Please try again later.',
+      err.code,
+    );
+  }
+}
+
+/** Admin-managed sign-up domain allow-list (new accounts only). */
+async function requireAllowedDomain(email) {
+  const policy = await getSignupDomainPolicy();
+  if (!isEmailAllowedBy(policy, email)) throw new HttpError(403, domainRejectionMessage(policy), 'DOMAIN_NOT_ALLOWED');
 }
 
 // ── Request Signup OTP ──────────────────────────────────────────────────────
-const requestSignupOtp = async (req, res) => {
-  try {
-    let { email } = req.body;
-    if (!email) {
-      return res.status(400).json({ error: 'Email is required.' });
-    }
-    email = String(email).trim().toLowerCase();
+const requestSignupOtp = handle('requestSignupOtp', async (req, res) => {
+  const email = normalizeEmail(req.body.email);
+  if (!email) throw new HttpError(400, 'Email is required.');
+  if (!isValidEmail(email) || email.length > MAX_FIELD_LENGTH) throw new HttpError(400, 'Invalid email format.');
 
-    if (!isValidEmail(email)) {
-      return res.status(400).json({ error: 'Invalid email format.' });
-    }
+  await requireAllowedDomain(email);
+  if (await User.findOne({ email })) throw new HttpError(409, 'Email already registered. Please log in.');
+  requireCooldownOver((await OtpVerification.findOne({ email }))?.lastOtpSentAt);
 
-    // Admin-managed sign-up domain allow-list (new accounts only).
-    const domainPolicy = await getSignupDomainPolicy();
-    if (!isEmailAllowedBy(domainPolicy, email)) {
-      return res.status(403).json({ error: domainRejectionMessage(domainPolicy), code: 'DOMAIN_NOT_ALLOWED' });
-    }
+  // Send first: a failed email must leave no code and no cooldown behind.
+  const otp = generateOtp();
+  await deliverOtp(email, otp);
+  const now = new Date();
+  await OtpVerification.findOneAndUpdate(
+    { email },
+    { $set: { otp: hashOtp(otp), attempts: 0, lastOtpSentAt: now, createdAt: now } },
+    { upsert: true },
+  );
+  res.json({ message: 'Signup OTP sent to your email.' });
+});
 
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(409).json({ error: 'Email already registered. Please log in.' });
+/** Every guess is counted before it is checked, so parallel guesses can't slip through. */
+async function checkSignupOtp(email, otp) {
+  const record = await OtpVerification.findOneAndUpdate(
+    { email, attempts: { $not: { $gte: MAX_OTP_ATTEMPTS } } },
+    { $inc: { attempts: 1 } },
+    { returnDocument: 'after' },
+  );
+  if (!record) {
+    if (await OtpVerification.exists({ email })) {
+      throw new HttpError(429, 'Too many wrong attempts. Please request a new OTP.');
     }
-
-    const existingOtp = await OtpVerification.findOne({ email });
-    if (existingOtp && existingOtp.lastOtpSentAt && Date.now() - existingOtp.lastOtpSentAt.getTime() < 10 * 60 * 1000) {
-      const waitMinutes = Math.ceil((10 * 60 * 1000 - (Date.now() - existingOtp.lastOtpSentAt.getTime())) / 60000);
-      return res.status(429).json({ error: `Please wait ${waitMinutes} minute(s) before requesting another OTP.` });
-    }
-
-    const otp = generateOtp();
-    
-    // Attempt to send the email FIRST
-    await sendOtpEmail(email, otp);
-
-    // Only update DB if email succeeds
-    if (existingOtp) {
-      existingOtp.otp = otp;
-      existingOtp.lastOtpSentAt = new Date();
-      existingOtp.createdAt = existingOtp.lastOtpSentAt; // Reset TTL if cleanup has not run yet.
-      await existingOtp.save();
-    } else {
-      await OtpVerification.create({ email, otp });
-    }
-
-    res.json({ message: 'Signup OTP sent to your email.' });
-  } catch (err) {
-    if (err.code === 'OTP_DELIVERY_UNAVAILABLE') {
-      logger.error(err.message);
-      return res.status(503).json({
-        code: err.code,
-        error: 'We couldn’t send your code. Email delivery is temporarily unavailable. Please try again later.'
-      });
-    }
-    logger.error('Request Signup OTP Error:', err.message);
-    res.status(500).json({ error: 'Server error while sending Signup OTP.' });
+    throw new HttpError(400, 'No OTP requested for this email. Please request an OTP first.');
   }
-};
+  if (Date.now() - record.lastOtpSentAt.getTime() > OTP_TTL_MS) {
+    throw new HttpError(400, 'OTP has expired. Please request a new one.');
+  }
+  if (record.otp !== hashOtp(otp)) {
+    throw new HttpError(400, `Invalid OTP. ${MAX_OTP_ATTEMPTS - record.attempts} attempt(s) remaining.`);
+  }
+}
 
 // ── Register ────────────────────────────────────────────────────────────────
-const register = async (req, res) => {
+const register = handle('register', async (req, res) => {
+  const { password } = req.body;
+  const name = cleanText(req.body.name);
+  const email = normalizeEmail(req.body.email);
+  const otp = String(req.body.otp ?? '').trim();
+  if (!name || !email || typeof password !== 'string' || !password || !otp) {
+    throw new HttpError(400, 'Name, email, password, and OTP are required.');
+  }
+  if (password.length < 8) throw new HttpError(400, 'Password must be at least 8 characters.');
+  if (email.length > MAX_FIELD_LENGTH || password.length > 200) {
+    throw new HttpError(400, 'One or more fields exceed maximum length.');
+  }
+  const age = req.body.age ? parseAge(req.body.age) : undefined;
+  if (age === null) throw new HttpError(400, 'Invalid age.');
+  if (!isValidEmail(email)) throw new HttpError(400, 'Invalid email format.');
+
+  await requireAllowedDomain(email);
+  if (await User.findOne({ email })) throw new HttpError(409, 'Email already registered. Please log in.');
+  await checkSignupOtp(email, otp);
+
+  let user;
   try {
-    let { name, age, email, password, otp } = req.body;
-    if (!name || !email || !password || !otp) {
-      return res.status(400).json({ error: 'Name, email, password, and OTP are required.' });
-    }
-
-    name = String(name).trim();
-    email = String(email).trim().toLowerCase();
-    password = String(password);
-    otp = String(otp).trim();
-    age = age ? String(age).trim() : undefined;
-
-    // Field length limits
-    if (name.length > MAX_FIELD_LENGTH || email.length > MAX_FIELD_LENGTH || password.length > 200 || password.length < 8) {
-      return res.status(400).json({ error: 'One or more fields exceed maximum length or password is too short (min 8).' });
-    }
-    if (age && (age.length > 3 || isNaN(Number(age)) || Number(age) < 1)) {
-      return res.status(400).json({ error: 'Invalid age.' });
-    }
-
-    if (!isValidEmail(email)) {
-      return res.status(400).json({ error: 'Invalid email format.' });
-    }
-
-    // Admin-managed sign-up domain allow-list (new accounts only).
-    const domainPolicy = await getSignupDomainPolicy();
-    if (!isEmailAllowedBy(domainPolicy, email)) {
-      return res.status(403).json({ error: domainRejectionMessage(domainPolicy), code: 'DOMAIN_NOT_ALLOWED' });
-    }
-
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(409).json({ error: 'Email already registered. Please log in.' });
-    }
-
-    const otpRecord = await OtpVerification.findOne({ email });
-    if (!otpRecord) {
-      return res.status(401).json({ error: 'No OTP requested for this email. Please request an OTP first.' });
-    }
-    if (otpRecord.otp !== otp) {
-      return res.status(401).json({ error: 'Invalid OTP.' });
-    }
-
-    const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    
-    const user = await User.create({ 
-      name, 
-      age, 
-      email, 
-      password: hashedPassword,
-      isVerified: true, // Account is instantly verified upon creation
-    });
-
-    await OtpVerification.deleteOne({ email }); // Clear the used OTP
-
-    const isAdmin = ADMIN_EMAILS.includes(email);
-    const accessToken = signAccessToken({ id: user._id, email: user.email });
-    const refreshToken = signRefreshToken({ id: user._id, email: user.email });
-    await User.findByIdAndUpdate(user._id, { $push: { refreshTokens: refreshToken } });
-
-    res.status(201).json({
-      message: 'Registration successful.',
-      user: { id: user._id, name: user.name, age: user.age, email: user.email, isAdmin, verificationStatus: 'none' },
-      accessToken,
-      refreshToken,
+    user = await User.create({
+      name,
+      age,
+      email,
+      password: await bcrypt.hash(password, BCRYPT_ROUNDS),
+      isVerified: true, // The OTP proved they own this address.
     });
   } catch (err) {
-    logger.error('Register Error:', err.message);
-    res.status(500).json({ error: 'Server error during registration.' });
+    if (err.code === 11000) throw new HttpError(409, 'Email already registered. Please log in.');
+    throw err;
   }
-};
+  await OtpVerification.deleteOne({ email }); // Clear the used OTP
+
+  res.status(201).json({ message: 'Registration successful.', user: publicUser(user), ...await issueSession(user) });
+});
+
+/** Same counting as sign-up; a correct code is cleared in one step so it works only once. */
+async function checkLoginOtp(user, otp) {
+  const counted = await User.findOneAndUpdate(
+    { _id: user._id, otp: { $type: 'string' }, otpAttempts: { $not: { $gte: MAX_OTP_ATTEMPTS } } },
+    { $inc: { otpAttempts: 1 } },
+    { returnDocument: 'after' },
+  ).select('+otp +otpExpiry +otpAttempts');
+  const clear = { $unset: { otp: 1, otpExpiry: 1 }, $set: { otpAttempts: 0 } };
+  if (!counted) {
+    const { modifiedCount } = await User.updateOne({ _id: user._id, otpAttempts: { $gte: MAX_OTP_ATTEMPTS } }, clear);
+    if (modifiedCount) throw new HttpError(429, 'Too many wrong attempts. Please request a new OTP.');
+    throw new HttpError(401, 'Invalid OTP. Please request a new one.');
+  }
+  if (counted.otpExpiry < new Date()) {
+    await User.updateOne({ _id: user._id }, clear);
+    throw new HttpError(401, 'OTP has expired. Please request a new one.');
+  }
+  const hash = hashOtp(otp);
+  if (counted.otp !== hash) {
+    throw new HttpError(401, `Invalid OTP. ${MAX_OTP_ATTEMPTS - counted.otpAttempts} attempt(s) remaining.`);
+  }
+  const { modifiedCount } = await User.updateOne({ _id: user._id, otp: hash }, clear);
+  if (!modifiedCount) throw new HttpError(401, 'Invalid OTP. Please request a new one.');
+}
 
 // ── Login ───────────────────────────────────────────────────────────────────
-const login = async (req, res) => {
-  try {
-    let { email, password, otp } = req.body;
-    if (!email) {
-      return res.status(400).json({ error: 'Email is required.' });
-    }
-    if (!password && !otp) {
-      return res.status(400).json({ error: 'Password or OTP is required.' });
-    }
+const login = handle('login', async (req, res) => {
+  const email = normalizeEmail(req.body.email);
+  const password = req.body.password ? String(req.body.password) : '';
+  const otp = req.body.otp ? String(req.body.otp).trim() : '';
+  if (!email) throw new HttpError(400, 'Email is required.');
+  if (!password && !otp) throw new HttpError(400, 'Password or OTP is required.');
+  if (email.length > MAX_FIELD_LENGTH || password.length > 200) throw new HttpError(400, 'Invalid credentials.');
 
-    email = String(email).trim().toLowerCase();
-    password = password ? String(password) : undefined;
-    otp = otp ? String(otp).trim() : undefined;
+  const user = await User.findOne({ email }).select('+password');
+  if (!user) throw new HttpError(404, 'User not registered. Please sign up first.');
 
-    // Length limits
-    if (email.length > MAX_FIELD_LENGTH || (password && password.length > 200)) {
-      return res.status(400).json({ error: 'Invalid credentials.' });
-    }
+  if (otp) await checkLoginOtp(user, otp);
+  else if (!await bcrypt.compare(password, user.password)) throw new HttpError(401, 'Invalid email or password.');
 
-    const user = await User.findOne({ email }).select('+password +otp +otpExpiry +otpAttempts');
-    if (!user) {
-      return res.status(404).json({ error: 'User not registered. Please sign up first.' });
-    }
+  // Only after the credentials are right: strangers don't get to see who is suspended.
+  if (user.isBanned) throw new HttpError(403, 'Your account has been suspended. Contact support.', 'ACCOUNT_BANNED');
 
-    if (user.isBanned) {
-      return res.status(403).json({ error: 'Your account has been suspended. Contact support.', code: 'ACCOUNT_BANNED' });
-    }
-
-    if (otp) {
-      // Brute force protection: max 5 wrong attempts
-      if ((user.otpAttempts || 0) >= 5) {
-        user.otp = undefined;
-        user.otpExpiry = undefined;
-        user.otpAttempts = 0;
-        await user.save();
-        return res.status(429).json({ error: 'Too many wrong attempts. Please request a new OTP.' });
-      }
-      const hashedInput = hashOtp(otp);
-      if (!user.otp || user.otp !== hashedInput) {
-        user.otpAttempts = (user.otpAttempts || 0) + 1;
-        await user.save();
-        const attemptsLeft = 5 - user.otpAttempts;
-        return res.status(401).json({ error: `Invalid OTP. ${attemptsLeft} attempt(s) remaining.` });
-      }
-      if (user.otpExpiry < new Date()) {
-        user.otp = undefined;
-        user.otpExpiry = undefined;
-        user.otpAttempts = 0;
-        await user.save();
-        return res.status(401).json({ error: 'OTP has expired. Please request a new one.' });
-      }
-      user.otp = undefined;
-      user.otpExpiry = undefined;
-      user.otpAttempts = 0;
-      await user.save();
-    } else {
-      const isMatch = await bcrypt.compare(password, user.password);
-      if (!isMatch) {
-        return res.status(401).json({ error: 'Invalid email or password.' });
-      }
-    }
-
-    const isAdmin = ADMIN_EMAILS.includes(email);
-    const accessToken = signAccessToken({ id: user._id, email: user.email });
-    const refreshToken = signRefreshToken({ id: user._id, email: user.email });
-    await User.findByIdAndUpdate(user._id, { $push: { refreshTokens: refreshToken } });
-    res.json({
-      user: { id: user._id, name: user.name, age: user.age, email: user.email, isAdmin, verificationStatus: user.verificationStatus || 'none' },
-      accessToken,
-      refreshToken,
-    });
-  } catch (err) {
-    logger.error('Login Error:', err.message);
-    res.status(500).json({ error: 'Server error during login.' });
-  }
-};
+  res.json({ user: publicUser(user), ...await issueSession(user) });
+});
 
 // ── Request Login OTP ───────────────────────────────────────────────────────
-const requestLoginOtp = async (req, res) => {
-  try {
-    const { email } = req.body;
-    if (!email) {
-      return res.status(400).json({ error: 'Email is required.' });
-    }
+const requestLoginOtp = handle('requestLoginOtp', async (req, res) => {
+  const email = normalizeEmail(req.body.email);
+  if (!email) throw new HttpError(400, 'Email is required.');
 
-    const GENERIC_RESPONSE = { message: 'If that email is registered, an OTP has been sent.' };
+  const user = await User.findOne({ email }).select('+lastOtpSentAt');
+  if (!user) throw new HttpError(404, 'User not registered. Please sign up first.');
+  requireCooldownOver(user.lastOtpSentAt);
 
-    const user = await User.findOne({ email: String(email).trim().toLowerCase() }).select('+lastOtpSentAt');
-    if (!user) {
-      return res.status(404).json({ error: 'User not registered. Please sign up first.' });
-    }
+  // Send first: a failed email must leave no code and no cooldown behind.
+  const otp = generateOtp();
+  await deliverOtp(user.email, otp);
+  user.otp = hashOtp(otp);
+  user.otpExpiry = new Date(Date.now() + OTP_TTL_MS);
+  user.otpAttempts = 0;
+  user.lastOtpSentAt = new Date();
+  await user.save();
 
-    if (user.lastOtpSentAt && Date.now() - user.lastOtpSentAt.getTime() < 10 * 60 * 1000) {
-      const waitMinutes = Math.ceil((10 * 60 * 1000 - (Date.now() - user.lastOtpSentAt.getTime())) / 60000);
-      return res.status(429).json({ error: `Please wait ${waitMinutes} minute(s) before requesting another OTP.` });
-    }
-
-    const otp = generateOtp();
-    const otpExpiry = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-
-    // Attempt to send the email FIRST
-    await sendOtpEmail(user.email, otp);
-
-    user.otp = hashOtp(otp);
-    user.otpExpiry = otpExpiry;
-    user.otpAttempts = 0;
-    user.lastOtpSentAt = new Date();
-    await user.save();
-
-    res.json(GENERIC_RESPONSE);
-  } catch (err) {
-    if (err.code === 'OTP_DELIVERY_UNAVAILABLE') {
-      logger.error(err.message);
-      return res.status(503).json({
-        code: err.code,
-        error: 'We couldn’t send your code. Email delivery is temporarily unavailable. Please try again later.'
-      });
-    }
-    logger.error('Request Login OTP Error:', err.message);
-    res.status(500).json({ error: 'Server error while sending Login OTP.' });
-  }
-};
+  res.json({ message: 'If that email is registered, an OTP has been sent.' });
+});
 
 // ── Delete User ─────────────────────────────────────────────────────────────
-// Requires callerEmail in body. Only the user themselves or an admin can delete.
-const deleteUser = async (req, res) => {
-  try {
-    // Caller is identified from JWT — not from request body
-    const callerEmail = req.user.email; // set by authenticate middleware
-    const targetEmail = decodeURIComponent(req.params.email || '').trim().toLowerCase();
-    const isAdmin = ADMIN_EMAILS.includes(callerEmail);
-    if (callerEmail !== targetEmail && !isAdmin) {
-      return res.status(403).json({ error: 'You can only delete your own account.' });
-    }
-
-    const user = await User.findOneAndDelete({ email: targetEmail });
-    if (!user) return res.status(404).json({ error: 'User not found.' });
-
-    // Cancel any active rides this user was driving
-    const Ride = require('../models/ride');
-    const activeDriverRides = await Ride.find({
-      riderEmail: targetEmail,
-      status: { $in: ['available', 'accepted', 'full', 'started'] }
-    });
-    for (const ride of activeDriverRides) {
-      ride.status = 'cancelled';
-      // Notify all passengers on those rides
-      const allParticipants = new Set([
-        ...(ride.passengers || []),
-        ...(ride.requests || []),
-        ...(ride.boardedPassengers || [])
-      ]);
-      await ride.save();
-      if (req.io) {
-        req.emitRideEvent(ride._id.toString(), 'ride_cancelled', {
-          rideId: ride._id.toString(), ride: ride.toJSON(), adminCancelled: true
-        });
-        req.emitRidePublic(ride._id.toString(), 'ride_cancelled', {
-          rideId: ride._id.toString(), ride: ride.toJSON(), adminCancelled: true
-        });
-      }
-      for (const p of allParticipants) {
-        if (req.emitToUser) req.emitToUser(p, 'ride_cancelled', {
-          rideId: ride._id.toString(),
-          ride: ride.toJSON(),
-          reason: 'driver_account_deleted'
-        });
-      }
-    }
-
-    // Remove this user from pending requests in other rides
-    await Ride.updateMany(
-      { requests: targetEmail },
-      { $pull: { requests: targetEmail } }
-    );
-
-    res.json({ message: `User ${targetEmail} deleted.` });
-  } catch (err) {
-    res.status(500).json({ error: 'Server error during user deletion.' });
+// Only the user themselves or an admin can delete.
+const deleteUser = handle('deleteUser', async (req, res) => {
+  const email = normalizeEmail(req.params.email);
+  const isSelf = req.user.email === email;
+  if (!isSelf && !ADMIN_EMAILS.includes(req.user.email)) {
+    throw new HttpError(403, 'You can only delete your own account.');
   }
-};
+  // Leaving mid-trip would strand the others in the car.
+  if (isSelf && await Ride.exists({ status: 'started', $or: [{ riderEmail: email }, { boardedPassengers: email }] })) {
+    throw new HttpError(409, 'Finish your current ride before deleting your account.');
+  }
+  const user = await User.findOneAndDelete({ email });
+  if (!user) throw new HttpError(404, 'User not found.');
+  await removeUserFromAllRides(req, email);
+  res.json({ message: `User ${email} deleted.` });
+});
 
 // ── Delete All Users (admin only) ───────────────────────────────────────────
-const deleteAllUsers = async (req, res) => {
-  try {
-    const adminEmail = req.user ? req.user.email : null;
-    if (!adminEmail) return res.status(401).json({ error: 'Unauthorized.' });
+const deleteAllUsers = handle('deleteAllUsers', async (req, res) => {
+  const adminEmail = req.user.email;
+  logger.warn(`Admin ${adminEmail} triggered deleteAllUsers`);
 
-    logger.warn(`[${new Date().toISOString()}] Admin ${adminEmail} triggered deleteAllUsers`);
+  // Delete all users EXCEPT the admin who is triggering the wipe
+  await User.deleteMany({ email: { $ne: adminEmail } });
+  await Ride.deleteMany({});
+  req.io.emit('database_wiped', { success: true, excludedEmail: adminEmail });
+  res.json({ message: 'All other users and their rides deleted.' });
+});
 
-    // Delete all users EXCEPT the admin who is triggering the wipe
-    const Ride = require('../models/ride');
-    await User.deleteMany({ email: { $ne: adminEmail } });
-    await Ride.deleteMany({});
-
-    if (req.io) {
-      req.io.emit('database_wiped', { success: true, excludedEmail: adminEmail });
-    }
-
-    res.json({ message: 'All other users and their rides deleted.' });
-  } catch (err) {
-    res.status(500).json({ error: 'Server error.' });
-  }
-};
-
-const refreshToken = async (req, res) => {
+// ── Sessions ────────────────────────────────────────────────────────────────
+const refreshToken = handle('refreshToken', async (req, res) => {
   const { refreshToken: token } = req.body;
-  if (!token) return res.status(400).json({ error: 'Refresh token required.' });
-  try {
-    const { verifyRefreshToken, signAccessToken } = require('../utils/jwt');
-    const payload = verifyRefreshToken(token);
-    const user = await User.findById(payload.id).select('+refreshTokens');
-    if (!user) return res.status(404).json({ error: 'User not found.' });
-    if (user.isBanned) {
-      return res.status(403).json({ error: 'Your account has been suspended.', code: 'ACCOUNT_BANNED' });
-    }
-    if (!user.refreshTokens.includes(token)) {
-      return res.status(401).json({ error: 'Refresh token has been revoked.' });
-    }
-    const newAccessToken = signAccessToken({ id: user._id, email: user.email });
-    res.json({ accessToken: newAccessToken });
-  } catch (err) {
-    res.status(401).json({ error: 'Invalid or expired refresh token.' });
-  }
-};
+  if (!token || typeof token !== 'string') throw new HttpError(400, 'Refresh token required.');
+  res.json(await refreshSession(token));
+});
 
-const logout = async (req, res) => {
-  try {
-    const { refreshToken: token } = req.body;
-    if (token) {
-      await User.findOneAndUpdate(
-        { email: req.user.email },
-        { $pull: { refreshTokens: token } }
-      );
-    }
-    res.json({ message: 'Logged out.' });
-  } catch (err) {
-    res.status(500).json({ error: 'Server error.' });
-  }
-};
-
-// (verifyOtp and resendOtp removed as they are no longer needed)
+const logout = handle('logout', async (req, res) => {
+  const { refreshToken: token } = req.body;
+  if (token) await endSession(req.user.id, token);
+  res.json({ message: 'Logged out.' });
+});
 
 // ── Change Password ─────────────────────────────────────────────────────────
-const changePassword = async (req, res) => {
-  try {
-    const { currentPassword, newPassword } = req.body;
-    if (!currentPassword || !newPassword) {
-      return res.status(400).json({ error: 'Current and new passwords are required.' });
-    }
-
-    if (currentPassword === newPassword) {
-      return res.status(400).json({ error: 'New password must be different.' });
-    }
-
-    if (newPassword.length < 8) {
-      return res.status(400).json({ error: 'New password must be at least 8 characters.' });
-    }
-
-    const email = req.user.email; // from authenticate middleware
-    const user = await User.findOne({ email }).select('+password');
-    if (!user) {
-      return res.status(404).json({ error: 'User not found.' });
-    }
-
-    const isMatch = await bcrypt.compare(currentPassword, user.password);
-    if (!isMatch) {
-      return res.status(401).json({ error: 'Incorrect current password.' });
-    }
-
-    user.password = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-    user.refreshTokens = [];
-    await user.save();
-
-    res.json({ message: 'Password updated successfully. All other sessions have been signed out.' });
-  } catch (err) {
-    logger.error('Change Password Error:', err.message);
-    res.status(500).json({ error: 'Server error while changing password.' });
+const changePassword = handle('changePassword', async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
+    throw new HttpError(400, 'Current and new passwords are required.');
   }
-};
+  if (currentPassword === newPassword) throw new HttpError(400, 'New password must be different.');
+  if (newPassword.length < 8) throw new HttpError(400, 'New password must be at least 8 characters.');
+  if (newPassword.length > 200) throw new HttpError(400, 'New password is too long.');
 
-module.exports = { requestSignupOtp, register, login, requestLoginOtp, deleteUser, deleteAllUsers, refreshToken, logout, changePassword };
+  const user = await User.findById(req.user.id).select('+password');
+  if (!user) throw new HttpError(404, 'User not found.');
+  if (!await bcrypt.compare(currentPassword, user.password)) throw new HttpError(401, 'Incorrect current password.');
+
+  user.set({ password: await bcrypt.hash(newPassword, BCRYPT_ROUNDS), ...revokeAllSessions() });
+  await user.save();
+  // This device stays signed in with a new session; all others are closed.
+  const session = await issueSession(user);
+  req.disconnectUser(user.email);
+  res.json({ message: 'Password updated successfully. All other sessions have been signed out.', ...session });
+});
+
+// ── Profile ─────────────────────────────────────────────────────────────────
+const getProfile = handle('getProfile', async (req, res) => {
+  requireSelf(req, 'Forbidden.');
+  const user = await User.findById(req.user.id, 'name age verificationStatus idUrl').lean();
+  if (!user) throw new HttpError(404, 'User not found.');
+  res.json({ name: user.name, age: user.age || '', verificationStatus: user.verificationStatus || 'none', idUrl: user.idUrl || '' });
+});
+
+const updateProfile = handle('updateProfile', async (req, res) => {
+  requireSelf(req, 'You can only edit your own profile.');
+  const fields = {};
+  if (req.body.name !== undefined) {
+    fields.name = cleanText(req.body.name, 201);
+    if (!fields.name || fields.name.length > 200) throw new HttpError(400, 'Invalid name.');
+  }
+  if (req.body.age !== undefined) {
+    fields.age = parseAge(req.body.age);
+    if (!fields.age) throw new HttpError(400, 'Invalid age.');
+  }
+  const user = await User.findByIdAndUpdate(req.user.id, { $set: fields }, { returnDocument: 'after' });
+  if (!user) throw new HttpError(404, 'User not found.');
+  if (fields.name) await updateUserInRides(user.email, { name: user.name });
+  res.json({ user: { id: user._id, name: user.name, age: user.age, email: user.email } });
+});
+
+// ── ID verification ─────────────────────────────────────────────────────────
+/** Only real photos: check the bytes, not the name the client gave the file. */
+function isImage(base64) {
+  if (typeof base64 !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return false;
+  const head = Buffer.from(base64.slice(0, 32), 'base64');
+  const ascii = head.toString('latin1');
+  return head.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) || // JPEG
+    ascii.startsWith('\x89PNG') ||
+    (ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP') ||
+    ascii.slice(4, 8) === 'ftyp'; // HEIC / HEIF
+}
+
+async function storeIdImage(email, base64) {
+  let data;
+  try {
+    const response = await fetch(process.env.GOOGLE_APPS_SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: email, base64 }),
+      signal: AbortSignal.timeout(ID_UPLOAD_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    data = await response.json();
+  } catch (err) {
+    logger.error('ID upload failed:', err.message);
+    throw new HttpError(502, 'Could not upload your ID right now. Please try again.');
+  }
+  if (data.status !== 'success' || !/^https:\/\//.test(data.url)) {
+    logger.error('ID storage refused the upload.');
+    throw new HttpError(502, 'Could not upload your ID right now. Please try again.');
+  }
+  return data.url;
+}
+
+const uploadId = handle('uploadId', async (req, res) => {
+  requireSelf(req, 'You can only upload ID for your own profile.');
+  const { base64 } = req.body;
+  if (!base64) throw new HttpError(400, 'Base64 image data is required.');
+  if (!isImage(base64)) throw new HttpError(400, 'Please upload a photo (JPEG, PNG, WebP or HEIC).');
+  if (!process.env.GOOGLE_APPS_SCRIPT_URL) {
+    logger.error('GOOGLE_APPS_SCRIPT_URL is not set.');
+    throw new HttpError(503, 'ID verification is not available right now.');
+  }
+
+  // Claim "pending" first so it persists if the user closes the app while
+  // uploading. Verified people and IDs already in review stay as they are.
+  const claimed = await User.findOneAndUpdate(
+    { _id: req.user.id, $or: [{ verificationStatus: { $nin: ['verified', 'pending'] } }, { verificationStatus: 'pending', idUrl: { $in: [null, ''] } }] },
+    { $set: { verificationStatus: 'pending' } },
+  );
+  if (!claimed) throw new HttpError(409, 'Your ID is already verified or under review.');
+
+  let idUrl;
+  try {
+    idUrl = await storeIdImage(req.user.email, base64);
+  } catch (err) {
+    await User.updateOne({ _id: req.user.id, idUrl: { $in: [null, ''] } }, { $set: { verificationStatus: 'none' } });
+    throw err;
+  }
+  await User.updateOne({ _id: req.user.id }, { $set: { idUrl, verificationStatus: 'pending' } });
+  res.json({ message: 'ID uploaded successfully. Waiting for admin approval.', verificationStatus: 'pending' });
+});
+
+module.exports = {
+  requestSignupOtp, register, login, requestLoginOtp, deleteUser, deleteAllUsers, refreshToken, logout,
+  changePassword, getProfile, updateProfile, uploadId,
+};
