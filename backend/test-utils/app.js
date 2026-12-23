@@ -1,5 +1,6 @@
 /** Starts the real server (HTTP + sockets) on a throwaway in-memory database. */
 process.env.NODE_ENV = 'test';
+process.env.MONGO_URI = 'unused: start() connects to the in-memory database';
 process.env.JWT_SECRET = 'test-secret';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
 process.env.ADMIN_SECRET = 'test-admin-secret';
