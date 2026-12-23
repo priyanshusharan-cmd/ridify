@@ -821,7 +821,7 @@ class RideHistoryCard extends StatelessWidget {
                             ? Colors.redAccent.withValues(alpha: 0.15)
                             : (isSheetDark ? Colors.white10 : Colors.black12),
                         child: Text(
-                          displayText.substring(0, 1).toUpperCase(),
+                          initialOf(displayText),
                           style: TextStyle(
                             color: isRemoved
                                 ? Colors.redAccent

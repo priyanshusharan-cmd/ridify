@@ -18,7 +18,9 @@ const UserSchema = new mongoose.Schema({
   otpExpiry: { type: Date, select: false },
   otpAttempts: { type: Number, default: 0, select: false },
   lastOtpSentAt: { type: Date, select: false },
-  refreshTokens: { type: [String], default: [], select: false },
+  refreshTokens: { type: [String], default: [], select: false }, // SHA-256 hashes
+  // Access tokens issued before this moment are rejected (password change, ban).
+  tokensValidFrom: { type: Date },
   isBanned: { type: Boolean, default: false },
   documentsVerified: { type: Boolean, default: false },
   verificationStatus: { type: String, enum: ['none', 'pending', 'verified'], default: 'none' },

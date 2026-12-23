@@ -1,3 +1,4 @@
+process.env.JWT_SECRET = 'test-secret';
 jest.mock('../utils/logger', () => ({ error: jest.fn() }));
 const { sendOtpEmail } = require('../utils/emailjs');
 const { requestSignupOtp, requestLoginOtp } = require('../controllers/authController');
@@ -31,7 +32,7 @@ test.each([requestSignupOtp, requestLoginOtp])('%p leaves no code or cooldown af
   jest.spyOn(Settings, 'findOne').mockReturnValue({ lean: async () => ({}) });
   jest.spyOn(User, 'findOne').mockReturnValue(handler === requestSignupOtp ? null : { select: async () => user });
   jest.spyOn(Otp, 'findOne').mockResolvedValue(null);
-  jest.spyOn(Otp, 'create').mockResolvedValue({});
+  jest.spyOn(Otp, 'findOneAndUpdate').mockResolvedValue({});
   const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
   await handler({ body: { email } }, res);
   expect(res.status).toHaveBeenCalledWith(503);
@@ -39,7 +40,7 @@ test.each([requestSignupOtp, requestLoginOtp])('%p leaves no code or cooldown af
   expect(logger.error).toHaveBeenCalledWith('Reconnect the Gmail sender in EmailJS.');
   expect(JSON.stringify(res.json.mock.calls)).not.toMatch(/gmail|private/i);
   expect(user.save).not.toHaveBeenCalled();
-  expect(Otp.create).not.toHaveBeenCalled();
+  expect(Otp.findOneAndUpdate).not.toHaveBeenCalled();
 });
 
 test('accepted delivery returns success', async () => {

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../utils/snackbar_util.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../services/location_service.dart';
@@ -37,6 +36,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   Future<void> _determinePosition() async {
     try {
       final position = await LocationService.getCurrentPosition();
+      if (!mounted) return;
       if (position != null) {
         setState(() {
           _centerPosition = LatLng(position.latitude, position.longitude);
@@ -47,35 +47,23 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         setState(() => _isLocating = false);
       }
     } catch (e) {
-      setState(() => _isLocating = false);
+      if (mounted) setState(() => _isLocating = false);
       debugPrint("Error getting location: $e");
     }
   }
 
   Future<void> _selectLocation() async {
     setState(() => _isLoading = true);
-    try {
-      final lat = _centerPosition.latitude;
-      final lng = _centerPosition.longitude;
-      final displayName = await LocationService.reverseGeocode(lat, lng);
-      if (displayName != null) {
-        if (mounted) {
-          Navigator.pop(context, {
-            'name': displayName,
-            'lat': lat,
-            'lng': lng,
-          });
-        }
-      } else {
-        throw Exception("Failed to fetch address");
-      }
-    } catch (e) {
-      if (mounted) {
-        SnackbarUtil.show(context, "Failed to get address for this location", backgroundColor: Colors.red);
-      }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
+    final lat = _centerPosition.latitude;
+    final lng = _centerPosition.longitude;
+    final displayName = await LocationService.reverseGeocode(lat, lng);
+    if (!mounted) return;
+    Navigator.pop(context, {
+      // The spot is what counts: a missing address must not block choosing it
+      'name': displayName ?? "Pinned location (${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)})",
+      'lat': lat,
+      'lng': lng,
+    });
   }
 
   @override
@@ -99,11 +87,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             options: MapOptions(
               initialCenter: _centerPosition,
               initialZoom: 15.0,
-              onPositionChanged: (position, hasGesture) {
-                  setState(() {
-                    _centerPosition = position.center;
-                  });
-              },
+              // Nothing on screen shows this value, so no rebuild while panning
+              onPositionChanged: (position, hasGesture) => _centerPosition = position.center,
             ),
             children: [
               TileLayer(

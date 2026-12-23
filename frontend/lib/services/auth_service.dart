@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../core/socket_service.dart';
 import 'api_client.dart';
 import 'token_service.dart';
 
@@ -19,7 +21,7 @@ class AuthService {
       );
       return data['user'];
     } else {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Login failed');
+      throw Exception(ApiClient.errorOf(response, 'Login failed'));
     }
   }
 
@@ -42,21 +44,21 @@ class AuthService {
       );
       return data['user'];
     } else {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Registration failed');
+      throw Exception(ApiClient.errorOf(response, 'Registration failed'));
     }
   }
 
   static Future<void> requestSignupOtp(String email) async {
     final response = await ApiClient.post('/api/auth/signup-otp-request', {'email': email});
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to request OTP');
+      throw Exception(ApiClient.errorOf(response, 'Failed to request OTP'));
     }
   }
 
   static Future<void> requestLoginOtp(String email) async {
     final response = await ApiClient.post('/api/auth/login-otp-request', {'email': email});
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to request OTP');
+      throw Exception(ApiClient.errorOf(response, 'Failed to request OTP'));
     }
   }
 
@@ -64,11 +66,11 @@ class AuthService {
     final response = await ApiClient.post('/api/auth/user/${Uri.encodeComponent(email)}/upload-id', {
       'base64': base64Data,
       'filename': filename,
-    });
+    }, timeout: const Duration(seconds: 60)); // photos take a while on mobile data
     if (response.statusCode == 200) {
       return jsonDecode(response.body);
     }
-    throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to upload ID.');
+    throw Exception(ApiClient.errorOf(response, 'Failed to upload ID.'));
   }
 
   static Future<Map<String, dynamic>> getProfile(String email) async {
@@ -76,15 +78,15 @@ class AuthService {
     if (response.statusCode == 200) {
       return jsonDecode(response.body);
     }
-    throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to fetch profile.');
+    throw Exception(ApiClient.errorOf(response, 'Failed to fetch profile.'));
   }
 
   // verifyOtp and resendOtp removed as they are obsolete in the new flow
 
   static Future<void> deleteAccount(String email) async {
-    final response = await ApiClient.delete('/api/auth/user/$email');
+    final response = await ApiClient.delete('/api/auth/user/${Uri.encodeComponent(email)}');
     if (response.statusCode != 200) {
-      throw Exception('Failed to delete account');
+      throw Exception(ApiClient.errorOf(response, 'Failed to delete account.'));
     }
     await TokenService.clearTokens();
   }
@@ -92,7 +94,7 @@ class AuthService {
   static Future<void> adminDeleteAllUsers(String adminEmail) async {
     final response = await ApiClient.delete('/api/auth/users');
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to wipe all users.');
+      throw Exception(ApiClient.errorOf(response, 'Failed to wipe all users.'));
     }
   }
 
@@ -107,6 +109,14 @@ class AuthService {
     await TokenService.clearTokens();
   }
 
+  /// Forget who was signed in, but keep app settings such as the theme.
+  static Future<void> clearSavedProfile() async {
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in ['user_name', 'user_age', 'user_email', 'is_admin', 'verification_status']) {
+      await prefs.remove(key);
+    }
+  }
+
   static Future<Map<String, dynamic>> updateProfile(String email, {String? name, String? age}) async {
     final body = <String, dynamic>{};
     if (name != null) body['name'] = name;
@@ -115,7 +125,7 @@ class AuthService {
     if (response.statusCode == 200) {
       return jsonDecode(response.body)['user'];
     }
-    throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to update profile.');
+    throw Exception(ApiClient.errorOf(response, 'Failed to update profile.'));
   }
 
   static Future<void> changePassword(String currentPassword, String newPassword) async {
@@ -124,7 +134,13 @@ class AuthService {
       'newPassword': newPassword,
     });
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to change password.');
+      throw Exception(ApiClient.errorOf(response, 'Failed to change password.'));
+    }
+    // Every other device is signed out; this one continues with new tokens.
+    final data = jsonDecode(response.body);
+    if (data['accessToken'] != null && data['refreshToken'] != null) {
+      await TokenService.saveTokens(accessToken: data['accessToken'], refreshToken: data['refreshToken']);
+      SocketService().updateAccessToken(data['accessToken']);
     }
   }
 }

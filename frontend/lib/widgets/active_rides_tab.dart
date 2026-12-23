@@ -101,7 +101,6 @@ class _ActiveRidesTabState extends State<ActiveRidesTab> {
         SnackbarUtil.show(context, SnackbarUtil.cleanErrorText(e.toString()), backgroundColor: Colors.red);
       }
       debugPrint(e.toString());
-      debugPrint(e.toString());
     } finally {
       if (mounted) setState(() => _processingAccepts.remove(key));
     }
@@ -161,7 +160,7 @@ class _ActiveRidesTabState extends State<ActiveRidesTab> {
           rideId: r['_id'].toString(),
           myName: widget.myName,
           myEmail: widget.myEmail,
-          otherUserName: isDriver ? "Group" : r['riderName'],
+          otherUserName: isDriver ? "Group" : (r['riderName'] ?? "Driver").toString(),
         ),
       ),
     ).then((_) {

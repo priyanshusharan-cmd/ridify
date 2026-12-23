@@ -65,7 +65,7 @@ Nothing is tracked until the driver taps **Start**. Before that, the ride is a f
 <td width="50%" valign="top">
 
 ### 🧮 Smart seat matching
-Rides are matched by how close pickup and drop-off are to the driver's route, using **turf.js**. A **sweep-line** check makes sure no part of the route is ever over capacity.
+Rides are matched by how close pickup and drop-off are to the driver's route, counting the road between route points. A **sweep-line** check makes sure no part of the route is ever over capacity.
 
 </td>
 </tr>
@@ -126,9 +126,9 @@ A monochrome Material theme in both modes. The same `lib/` builds for Android, i
 | Layer | What lives there |
 |---|---|
 | **Clients** | Flutter app (`frontend/`) with `Provider` state, `ApiClient` (auto-retries after a silent token refresh), `SocketService`, `flutter_secure_storage` and `geolocator`. The web build (`web-app/`) compiles the same `lib/`. |
-| **Edge** | `helmet`, a locked-down CORS origin, three rate limiters (global 200 req/min, plus stricter auth and ride limiters), a 1 MB JSON cap, `sanitize-html`, the JWT `authenticate` middleware (with a ban check) and an `adminOnly` guard. |
+| **Edge** | `helmet`, a locked-down CORS origin, rate limiters counted per account rather than per network (global, rides, wrong logins, OTP emails), a 1 MB JSON cap, the JWT `authenticate` middleware (with a ban check) and an `adminOnly` guard. |
 | **API** | Express 5 routers for `/api/auth`, `/api/rides` and `/api/admin`, plus `/health`. Socket.IO authenticates the JWT during the handshake and auto-joins user, ride and global-search rooms. |
-| **Domain** | Controllers for auth, rides and admin. Geo maths uses `@turf/turf`, seat capacity uses the sweep-line helpers in `utils/rideHelpers.js`, and `winston` handles logging. |
+| **Domain** | Controllers for auth, rides and admin. Route matching and fares live in `utils/routeMatcher.js`, every ride change goes through the lock in `utils/rideStore.js`, seat capacity uses the sweep-line helpers in `utils/rideHelpers.js`, and `winston` handles logging. |
 | **Data & services** | MongoDB (`users`, `rides`, `otpverifications`) with a `2dsphere` index and a 30-day TTL on finished rides. EmailJS sends OTPs and Google Apps Script stores KYC documents. OSM tiles, OSRM and Nominatim are called directly from the app. |
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
@@ -178,10 +178,10 @@ return peak <= ride.totalSeats;
 Each rider's fare is worked out **on the server** from the part of the driver's route they actually ride:
 
 ```
-rider fare = ride fare × (rider's segment distance ÷ total route distance)
+rider fare = price per seat × seats × (rider's segment distance ÷ total route distance)
 ```
 
-So a rider covering 40% of a ₹200 trip pays **₹80**. Anyone riding 99% or more pays the full fare, which avoids rounding losses.
+So a rider covering 40% of a ₹200 trip pays **₹80** per seat. Anyone riding 99% or more pays the full fare, which avoids rounding losses.
 
 ### Authentication flow
 
@@ -224,9 +224,8 @@ So a rider covering 40% of a ₹200 trip pays **₹80**. Anyone riding 99% or mo
 - **MongoDB** · Mongoose 9
 - **Socket.IO** 4.8
 - `jsonwebtoken` · `bcrypt`
-- `@turf/turf`: geo maths
 - `helmet` · `express-rate-limit`
-- `sanitize-html` · `winston`
+- `winston`
 - `jest` · `supertest`
 
 </td>
@@ -393,14 +392,14 @@ ridify/
 
 <table>
 <tr>
-<td align="center" width="25%"><b>🧂 Hashed secrets</b><br/><sub>bcrypt passwords<br/>SHA-256 OTPs, 5 tries</sub></td>
+<td align="center" width="25%"><b>🧂 Hashed secrets</b><br/><sub>bcrypt passwords<br/>keyed OTP hashes, 5 tries</sub></td>
 <td align="center" width="25%"><b>🎟️ Short-lived JWTs</b><br/><sub>separate access & refresh secrets<br/>verified on every socket</sub></td>
-<td align="center" width="25%"><b>🚧 Rate limits</b><br/><sub>global + auth + ride limiters<br/>1 MB body cap</sub></td>
-<td align="center" width="25%"><b>🧼 Clean input</b><br/><sub>sanitize-html, validators<br/>server-side fare maths</sub></td>
+<td align="center" width="25%"><b>🚧 Rate limits</b><br/><sub>per account, login and OTP<br/>1 MB body cap</sub></td>
+<td align="center" width="25%"><b>🧼 Clean input</b><br/><sub>field whitelists, validators<br/>server-side fare maths</sub></td>
 </tr>
 <tr>
 <td align="center"><b>🪖 Helmet</b><br/><sub>secure HTTP headers</sub></td>
-<td align="center"><b>🔐 CORS lock</b><br/><sub>single allowed origin</sub></td>
+<td align="center"><b>🔐 CORS lock</b><br/><sub>only listed origins</sub></td>
 <td align="center"><b>🔁 Optimistic locking</b><br/><sub>no double-booked seats</sub></td>
 <td align="center"><b>🤖 CI checks</b><br/><sub>npm audit · secret scan<br/>flutter analyze · tests</sub></td>
 </tr>

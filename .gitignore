@@ -36,6 +36,7 @@ frontend/coverage/
 
 # Android generated
 frontend/android/.gradle/
+frontend/android/.kotlin/
 frontend/android/local.properties
 frontend/android/key.properties
 frontend/android/app/google-services.json

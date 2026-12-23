@@ -29,7 +29,6 @@
     "url": "https://github.com/priyanshusharan-cmd/ridify/issues"
   },
   "dependencies": {
-    "@turf/turf": "^7.3.5",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
@@ -39,7 +38,6 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.5.0",
     "morgan": "^1.10.1",
-    "sanitize-html": "^2.17.4",
     "socket.io": "^4.8.3",
     "winston": "^3.19.0"
   },

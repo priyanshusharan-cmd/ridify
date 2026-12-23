@@ -205,8 +205,8 @@ class _SplashScreenState extends State<SplashScreen>
     final savedIsAdmin = prefs.getBool('is_admin') ?? false;
     final savedVerificationStatus = prefs.getString('verification_status') ?? 'none';
 
-    // Check for valid token using TokenService
-    final hasToken = await TokenService.hasValidToken();
+    // An expired access token is fine: the first request renews it
+    final hasToken = await TokenService.hasSession();
 
     final bool hasSession = savedName != null &&
         savedEmail != null &&

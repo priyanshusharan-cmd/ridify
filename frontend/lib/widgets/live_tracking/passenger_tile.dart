@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../verified_badge.dart';
+import '../../core/utils.dart';
 import '../../utils/snackbar_util.dart';
 
 class PassengerTile extends StatelessWidget {
@@ -71,7 +72,7 @@ class PassengerTile extends StatelessWidget {
           ),
           child: Center(
             child: Text(
-              displayName.substring(0, 1).toUpperCase(),
+              initialOf(displayName),
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
             ),
           ),

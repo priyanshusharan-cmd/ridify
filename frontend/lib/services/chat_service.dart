@@ -22,7 +22,7 @@ class ChatService {
     }
     final response = await ApiClient.post('/api/rides/$rideId/chat', body);
     if (response.statusCode != 200) {
-      throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to send message');
+      throw Exception(ApiClient.errorOf(response, 'Failed to send message'));
     }
     final decoded = jsonDecode(response.body);
     return (decoded['message'] as Map<String, dynamic>?) ?? {};

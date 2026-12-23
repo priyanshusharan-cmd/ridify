@@ -1,21 +1,43 @@
 const logger = require('../utils/logger');
 const Ride = require('../models/ride');
-const turf = require('@turf/turf');
-const { isValidEmail, isValidObjectId } = require('../utils/validators');
+const { cleanText } = require('../utils/validators');
 const { emailToKey, keyToEmail } = require('../utils/emailKey');
-const asyncHandler = require('../utils/asyncHandler');
-const sanitizeHtml = require('sanitize-html');
+const { HttpError, handle } = require('../utils/httpError');
+const { mutateRide, findClashingRide } = require('../utils/rideStore');
+const { notifyRide, notifyPublic, notifyRemoved } = require('../utils/rideEvents');
+const { MIN_RIDE_DISTANCE_KM, cumulativeKm, matchRideSegment } = require('../utils/routeMatcher');
 const {
+  ACTIVE_STATUSES,
+  EXPIRY_BUFFER_MS,
   getDepartureTimeEpoch,
+  rideWindow,
+  windowsOverlap,
+  isExpiredOffer,
   getRiderDetail,
-  checkCapacityForSearch,
-  checkCapacityForRequest,
-  checkCapacity,
-  decodeRiderDetailsForSocket,
-  sanitizeRideForBroadcast,
+  updateRiderDetail,
+  seatsLeftBetween,
+  refreshStatus,
+  declineAllRequests,
+  completeRide,
+  toClientRide,
   viewRideFor,
-  isRideMember
+  isRideMember,
+  parseCoords,
 } = require('../utils/rideHelpers');
+
+// ── Environment-configurable constants ──────────────────────────────────────
+const MAX_ROUTE_POINTS = parseInt(process.env.MAX_ROUTE_POINTS) || 500;
+const MAX_FARE = parseInt(process.env.MAX_FARE) || 9999;
+const DEFAULT_RADIUS = parseInt(process.env.SEARCH_RADIUS_DEFAULT_M) || 2000;
+const SEARCH_TIME_WINDOW = parseInt(process.env.SEARCH_TIME_WINDOW_MS) || 60 * 60 * 1000;
+const CHAT_MAX_LENGTH = parseInt(process.env.CHAT_MAX_LENGTH) || 1000;
+
+const HOUR_MS = 60 * 60 * 1000;
+const MAX_SEARCH_RADIUS_M = 5000;
+const MAX_SEATS = { Bike: 1, Sedan: 4, SUV: 8 };
+const MAX_SCHEDULE_AHEAD_MS = 7 * 24 * HOUR_MS;
+const EARLIEST_START_MS = 2 * HOUR_MS; // before departure
+const MAX_CHAT_MESSAGES = 500;
 
 const isAdminEmail = (email) => {
   const admins = (process.env.ADMIN_EMAILS || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
@@ -23,1398 +45,591 @@ const isAdminEmail = (email) => {
 };
 
 /** The view of a ride (mongoose doc or plain object) the requesting user may see. */
-const viewForReq = (req, ride) => {
-  if (!ride) return ride;
-  const plain = typeof ride.toJSON === 'function' ? ride.toJSON() : ride;
-  return viewRideFor(plain, req.user?.email, { isAdmin: isAdminEmail(req.user?.email) });
+const viewForReq = (req, ride, options) =>
+  viewRideFor(toClientRide(ride, options), req.user.email, { isAdmin: isAdminEmail(req.user.email) });
+
+const passengerParam = (req) => (req.params.passengerEmail || '').toLowerCase().trim();
+
+const requireDriver = (req, ride) => {
+  if (req.user.email !== ride.riderEmail) throw new HttpError(403, 'Only the ride driver can perform this action.');
 };
 
-// ── Environment-configurable constants ──────────────────────────────────────
-const MAX_ROUTE_POINTS = parseInt(process.env.MAX_ROUTE_POINTS) || 500;
-const MIN_RIDE_DISTANCE_KM = parseFloat(process.env.MIN_RIDE_DISTANCE_KM) || 1.5;
-const DEFAULT_RADIUS = parseInt(process.env.SEARCH_RADIUS_DEFAULT_M) || 2000;
-const SEARCH_TIME_WINDOW = parseInt(process.env.SEARCH_TIME_WINDOW_MS) || 60 * 60 * 1000;
-const CHAT_MAX_LENGTH = parseInt(process.env.CHAT_MAX_LENGTH) || 1000;
+const requireStarted = (ride) => {
+  if (ride.status !== 'started') throw new HttpError(400, 'First start the ride');
+};
 
 // ── Search rides ─────────────────────────────────────────────────────────────
-exports.searchRides = async (req, res) => {
-  try {
-    const { pickup, destination, seats, vehicle, lat, lng, destLat, destLng, radius, date, searchTimeEpoch } = req.query;
-    const currentTime = Date.now();
-    const searchRadius = parseInt(radius) || DEFAULT_RADIUS;
-    const reqSeats = parseInt(seats) || 1;
-    const targetEpoch = searchTimeEpoch ? parseInt(searchTimeEpoch) : null;
+exports.searchRides = handle('searchRides', async (req, res) => {
+  const { vehicle, date } = req.query;
+  const pickup = parseCoords(req.query.lat, req.query.lng);
+  const drop = parseCoords(req.query.destLat, req.query.destLng);
+  if (!pickup || !drop) throw new HttpError(400, 'Missing coordinates for precise matching');
 
-    const userEmail = req.user?.email;
-    const matchQuery = {
-      status: { $in: ['available', 'accepted'] },
-      $or: [{ expiresAt: { $gt: currentTime } }, { expiresAt: null }, { expiresAt: { $exists: false } }]
-    };
-    if (vehicle && vehicle !== 'Any') matchQuery.vehicleType = vehicle;
-    if (date) matchQuery.departureTime = { $regex: new RegExp(`^${date}`, 'i') };
+  const radius = Math.min(MAX_SEARCH_RADIUS_M, Math.max(100, parseInt(req.query.radius) || DEFAULT_RADIUS));
+  const seats = Math.min(8, Math.max(1, parseInt(req.query.seats) || 1));
+  const wantedAt = parseInt(req.query.searchTimeEpoch) || null;
+  const now = Date.now();
+  const me = req.user.email;
 
-    const activeRides = await Ride.find(matchQuery).lean();
+  const query = {
+    status: { $in: ['available', 'accepted'] },
+    riderEmail: { $ne: me },
+    passengers: { $ne: me },
+    requests: { $ne: me },
+    declined: { $ne: me },
+    kicked: { $ne: me },
+  };
+  if (Object.hasOwn(MAX_SEATS, vehicle)) query.vehicleType = vehicle;
 
-    // Decode map keys since toJSON transform doesn't run on lean objects
-    activeRides.forEach(ride => {
-      if (ride.riderDetails) {
-        const decoded = {};
-        for (const [key, value] of Object.entries(ride.riderDetails)) {
-          decoded[keyToEmail(key)] = value;
-        }
-        ride.riderDetails = decoded;
-      }
-    });
-
-    const results = [];
-
-    if (lat && lng && destLat && destLng) {
-      const parsedLat = parseFloat(lat);
-      const parsedLng = parseFloat(lng);
-      const parsedDestLat = parseFloat(destLat);
-      const parsedDestLng = parseFloat(destLng);
-
-      if (isNaN(parsedLat) || isNaN(parsedLng) || isNaN(parsedDestLat) || isNaN(parsedDestLng)) {
-        return res.status(400).json({ error: "Invalid coordinates provided." });
-      }
-
-      const pickupPoint = turf.point([parsedLng, parsedLat]);
-      const destPoint = turf.point([parsedDestLng, parsedDestLat]);
-
-      for (const ride of activeRides) {
-        if (targetEpoch) {
-          const rideDepEpoch = getDepartureTimeEpoch(ride);
-          if (rideDepEpoch) {
-            const diff = Math.abs(rideDepEpoch - targetEpoch);
-            if (diff > SEARCH_TIME_WINDOW) {
-              continue;
-            }
-          }
-        }
-        if (!ride.routePath || ride.routePath.length < 2) continue;
-
-        let minPickupDist = Infinity;
-        let startIndex = -1;
-        let minDestDist = Infinity;
-        let endIndex = -1;
-
-        // Adaptive step: always sample ~100 points regardless of route length
-        const sampleCount = 100;
-        const step = Math.max(1, Math.floor(ride.routePath.length / sampleCount));
-
-        for (let i = 0; i < ride.routePath.length; i += step) {
-          const pt = ride.routePath[i];
-          const ptPoint = turf.point([pt.lng, pt.lat]);
-
-          const distToPickup = turf.distance(pickupPoint, ptPoint, { units: 'meters' });
-          if (distToPickup < minPickupDist) {
-            minPickupDist = distToPickup;
-            startIndex = i;
-          }
-
-          const distToDest = turf.distance(destPoint, ptPoint, { units: 'meters' });
-          if (distToDest < minDestDist) {
-            minDestDist = distToDest;
-            endIndex = i;
-          }
-        }
-        // For downsampled routes the nearest sample point can be up to
-        // pointSpacing/2 away from the actual closest point on the route.
-        // Inflate the effective radius by the point spacing so we never
-        // miss a valid match just because the route was simplified.
-        const pointSpacing = ride.routePath.length > 1
-          ? ((ride.totalDistance || 0) * 1000) / ride.routePath.length  // meters between points
-          : 0;
-        const effectiveRadius = searchRadius + (pointSpacing * step);
-
-        if (minPickupDist <= effectiveRadius && minDestDist <= effectiveRadius && startIndex < endIndex) {
-          // Skip rides where the searching user is the driver, or has been declined, kicked, or is already a passenger/requester
-          if (userEmail) {
-            if (ride.riderEmail === userEmail) continue;
-            if ((ride.declined || []).includes(userEmail)) continue;
-            if ((ride.kicked || []).includes(userEmail)) continue;
-            if ((ride.passengers || []).includes(userEmail)) continue;
-            if ((ride.requests || []).includes(userEmail)) continue;
-          }
-
-          let tripDistance = 0;
-          const distStep = Math.max(1, Math.floor((endIndex - startIndex) / sampleCount));
-          for (let i = startIndex; i < endIndex; i += distStep) {
-            const nextIdx = Math.min(i + distStep, endIndex);
-            tripDistance += turf.distance(
-              turf.point([ride.routePath[i].lng, ride.routePath[i].lat]),
-              turf.point([ride.routePath[nextIdx].lng, ride.routePath[nextIdx].lat]),
-              { units: 'kilometers' }
-            );
-          }
-
-          if (tripDistance < MIN_RIDE_DISTANCE_KM) continue; // Minimum distance check
-
-          // Preferences check
-          const isStartClose = startIndex < (ride.routePath.length * 0.1);
-          const isEndClose = endIndex > (ride.routePath.length * 0.9);
-
-          if (ride.routePreference === 'shared_start' && !isStartClose) continue;
-          if (ride.routePreference === 'nonstop' && (!isStartClose || !isEndClose)) continue;
-
-          // For search: only count ACCEPTED passengers, not pending requests.
-          // Ride stays visible until driver accepts enough to fill the segment.
-          if (checkCapacityForSearch(ride, startIndex, endIndex, reqSeats)) {
-            let percentage = tripDistance / (ride.totalDistance || tripDistance || 1);
-            if (percentage > 1) percentage = 1;
-            // If percentage is >= 0.99, charge full fare to avoid rounding losses
-            const computedFare = percentage >= 0.99 ? ride.fare : Math.round(ride.fare * percentage);
-
-            const rideObj = { ...ride };
-            rideObj.computedFare = computedFare;
-            rideObj.computedDistance = tripDistance;
-            rideObj.startIndex = startIndex;
-            rideObj.endIndex = endIndex;
-            results.push(rideObj);
-          }
-        }
-      }
-      res.status(200).json(results.map(r => viewForReq(req, r)));
-    } else {
-      res.status(400).json({ error: "Missing coordinates for precise matching" });
+  if (wantedAt) {
+    // A chosen time matches rides around it, also just past midnight.
+    const from = Math.max(now, wantedAt - SEARCH_TIME_WINDOW + EXPIRY_BUFFER_MS);
+    query.expiresAt = { $gte: from, $lte: wantedAt + SEARCH_TIME_WINDOW + EXPIRY_BUFFER_MS };
+  } else {
+    query.expiresAt = { $gt: now };
+    if (typeof date === 'string' && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(date)) {
+      // "Now" means today, or leaving soon even if that is after midnight.
+      query.$or = [
+        { departureTime: { $regex: `^${date} ` } },
+        { expiresAt: { $lte: now + 2 * HOUR_MS + EXPIRY_BUFFER_MS } },
+      ];
     }
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
+  }
 
-exports.getAllRides = async (req, res) => {
-  try {
-    const userEmail = req.user?.email;
-    const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
-    const lowerUserEmail = userEmail ? userEmail.toLowerCase() : '';
-    const query = ADMIN_EMAILS.includes(lowerUserEmail) ? {} : {
-      $or: [
-        { riderEmail: lowerUserEmail },
-        { passengers: lowerUserEmail },
-        { requests: lowerUserEmail },
-        { droppedPassengers: lowerUserEmail },
-        { declined: lowerUserEmail },
-        { kicked: lowerUserEmail },
-      ]
-    };
+  const rides = await Ride.find(query, { chatMessages: 0 }).sort({ expiresAt: 1 }).limit(1000).lean();
 
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.min(50, parseInt(req.query.limit) || 20);
-    const skip = (page - 1) * limit;
+  const results = [];
+  for (const ride of rides) {
+    const match = matchRideSegment(ride, pickup, drop, radius);
+    if (!match) continue;
+    const seatsLeft = seatsLeftBetween(ride, match.startIndex, match.endIndex);
+    if (seatsLeft < seats) continue;
 
-    const [rides, total] = await Promise.all([
-      Ride.find(query, { routePath: 0, chatMessages: 0 })
-        .sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
-      Ride.countDocuments(query)
-    ]);
-
-    // Decode map keys
-    rides.forEach(ride => {
-      if (ride.riderDetails) {
-        const decoded = {};
-        for (const [key, value] of Object.entries(ride.riderDetails)) {
-          decoded[keyToEmail(key)] = value;
-        }
-        ride.riderDetails = decoded;
-      }
+    // The toJSON transform doesn't run on lean objects, so decode the keys here.
+    ride.riderDetails = Object.fromEntries(
+      Object.entries(ride.riderDetails || {}).map(([key, value]) => [keyToEmail(key), value]),
+    );
+    results.push({
+      ...viewForReq(req, ride),
+      computedFare: match.fare,
+      computedDistance: match.distanceKm,
+      computedSeatsLeft: seatsLeft,
+      startIndex: match.startIndex,
+      endIndex: match.endIndex,
     });
+  }
+  res.status(200).json(results);
+});
 
-    res.status(200).json({
-      rides: rides.map(r => viewForReq(req, r)),
-      pagination: { page, limit, total, pages: Math.ceil(total / limit) }
-    });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
+// ── My rides ─────────────────────────────────────────────────────────────────
+// Only the caller's own rides, also for admins: the admin panel has its own list.
+exports.getAllRides = handle('getAllRides', async (req, res) => {
+  const me = req.user.email;
+  const query = {
+    $or: ['riderEmail', 'passengers', 'boardedPassengers', 'droppedPassengers', 'requests', 'declined', 'kicked', 'cancelledRequests']
+      .map((field) => ({ [field]: me })),
+  };
+  const page = Math.max(1, parseInt(req.query.page) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(req.query.limit) || 100));
 
-exports.getRideById = async (req, res) => {
-  try {
-    if (!isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: 'Invalid ride ID format.' });
-    }
-    const ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: 'Ride not found.' });
-    const plain = ride.toJSON();
-    const viewer = req.user?.email?.toLowerCase();
-    const historical = ['kicked', 'declined'].some(k => (plain[k] || []).includes(viewer));
-    if (!isAdminEmail(viewer) && !isRideMember(plain, viewer) && !historical) {
-      return res.status(403).json({ error: 'You are not part of this ride.' });
-    }
-    res.status(200).json(viewForReq(req, plain));
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
+  const [rides, total] = await Promise.all([
+    Ride.find(query, { routePath: 0, chatMessages: 0 })
+      .sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+    Ride.countDocuments(query),
+  ]);
+
+  res.status(200).json({
+    rides: rides.map((r) => viewRideFor(toClientRide(r), me)),
+    pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+  });
+});
+
+exports.getRideById = handle('getRideById', async (req, res) => {
+  const ride = await Ride.findById(req.params.id, { routePath: 0 });
+  if (!ride) throw new HttpError(404, 'Ride not found.');
+  const me = req.user.email;
+  const wasInvolved = ['kicked', 'declined', 'cancelledRequests'].some((list) => ride[list].includes(me));
+  if (!isAdminEmail(me) && !isRideMember(ride, me) && !wasInvolved) {
+    throw new HttpError(403, 'You are not part of this ride.');
+  }
+  res.status(200).json(viewForReq(req, ride, { withChat: true }));
+});
 
 // ── Create ride — join driver into room ──────────────────────────────────────
-// MAX_ROUTE_POINTS defined at top of file from env
-exports.createRide = async (req, res) => {
-  try {
-    const data = req.body;
-    data.riderEmail = req.user.email.trim().toLowerCase();
+/** Cap route points to keep documents small, always keeping both ends. */
+function downsample(points, max) {
+  if (points.length <= max) return points;
+  const step = (points.length - 1) / (max - 1);
+  return Array.from({ length: max }, (_, i) => points[Math.round(i * step)]);
+}
 
-    // Always use the name from the database — never trust the client
-    const User = require('../models/user');
-    const driverUser = await User.findOne({ email: data.riderEmail }, { name: 1 });
-    data.riderName = driverUser?.name || data.riderEmail.split('@')[0];
+exports.createRide = handle('createRide', async (req, res) => {
+  const data = req.body;
+  const me = req.user.email;
 
-    if (!data.routePath || !Array.isArray(data.routePath) || data.routePath.length < 2) {
-      return res.status(400).json({ error: "Invalid routePath." });
-    }
+  // Build the ride field by field. The client must not be able to set anything
+  // else, such as the status, passengers, payments or chat.
+  if (!Array.isArray(data.routePath) || data.routePath.length < 2) throw new HttpError(400, 'Invalid routePath.');
+  const fullPath = data.routePath.map((p) => parseCoords(p?.lat, p?.lng));
+  if (!fullPath.every(Boolean)) throw new HttpError(400, 'routePath contains one or more invalid coordinates.');
+  const routePath = downsample(fullPath, MAX_ROUTE_POINTS);
 
-    const validCoord = (p) =>
-      p !== null && typeof p === 'object' &&
-      isFinite(p.lat) && isFinite(p.lng) &&
-      p.lat >= -90 && p.lat <= 90 && p.lng >= -180 && p.lng <= 180;
+  const pickup = parseCoords(data.pickupLat, data.pickupLng);
+  const drop = parseCoords(data.destLat, data.destLng);
+  if (!pickup || !drop) throw new HttpError(400, 'Invalid coordinates.');
 
-    if (!data.routePath.every(validCoord)) {
-      return res.status(400).json({ error: "routePath contains one or more invalid coordinates." });
-    }
+  const pickupLocation = cleanText(data.pickupLocation);
+  const destination = cleanText(data.destination);
+  const departureTime = cleanText(data.departureTime, 60);
+  if (!pickupLocation || !destination) throw new HttpError(400, 'Pickup and destination are required.');
+  if (!/^\d{1,2}\/\d{1,2}\/\d{4} at \S/.test(departureTime)) throw new HttpError(400, 'Invalid departure time.');
 
-    const isValidCoord = (lat, lng) => isFinite(lat) && isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
-    if (!isValidCoord(data.pickupLat, data.pickupLng) || !isValidCoord(data.destLat, data.destLng)) {
-      return res.status(400).json({ error: "Invalid coordinates." });
-    }
+  const { vehicleType, routePreference } = data;
+  if (!Object.hasOwn(MAX_SEATS, vehicleType)) throw new HttpError(400, 'Invalid vehicle type.');
+  if (!['flexible', 'shared_start', 'nonstop'].includes(routePreference)) throw new HttpError(400, 'Invalid route preference.');
 
-    if (!Number.isInteger(Number(data.totalSeats)) || data.totalSeats < 1 || data.totalSeats > 8) {
-      return res.status(400).json({ error: "Total seats must be an integer between 1 and 8." });
-    }
+  const totalSeats = Number(data.totalSeats);
+  if (!Number.isInteger(totalSeats) || totalSeats < 1 || totalSeats > MAX_SEATS[vehicleType]) {
+    throw new HttpError(400, `Seats must be between 1 and ${MAX_SEATS[vehicleType]} for a ${vehicleType}.`);
+  }
 
-    if (!['Bike', 'Sedan', 'SUV'].includes(data.vehicleType)) {
-      return res.status(400).json({ error: "Invalid vehicle type." });
-    }
+  const fare = parseInt(data.fare);
+  if (isNaN(fare) || fare < 1 || fare > MAX_FARE) throw new HttpError(400, `Fare must be between ₹1 and ₹${MAX_FARE}.`);
 
-    if (!['flexible', 'shared_start', 'nonstop'].includes(data.routePreference)) {
-      return res.status(400).json({ error: "Invalid route preference." });
-    }
+  // The road is never shorter than the drawn line and rarely much longer, so
+  // ignore a client distance that can't be right.
+  const lineKm = cumulativeKm(fullPath).at(-1);
+  const claimedKm = Number(data.totalDistance);
+  const totalDistance = claimedKm >= lineKm * 0.9 && claimedKm <= lineKm * 2 + 1 ? claimedKm : lineKm;
+  if (totalDistance < MIN_RIDE_DISTANCE_KM) throw new HttpError(400, `Ride must be at least ${MIN_RIDE_DISTANCE_KM} km long.`);
 
-    const fare = parseInt(data.fare);
-    if (isNaN(fare) || fare < 1 || fare > parseInt(process.env.MAX_FARE || 9999)) {
-      return res.status(400).json({ error: `Fare must be between ₹1 and ₹${process.env.MAX_FARE || 9999}.` });
-    }
-    data.fare = fare;
+  const now = Date.now();
+  const requestedDeparture = Number.isFinite(data.departureEpoch) ? data.departureEpoch : now;
+  if (requestedDeparture > now + MAX_SCHEDULE_AHEAD_MS + HOUR_MS) {
+    throw new HttpError(400, 'Rides can be scheduled up to 7 days ahead.');
+  }
+  const departure = Math.max(requestedDeparture, now); // Can't depart in the past
+  const expiresAt = departure + EXPIRY_BUFFER_MS;
 
-    const reqDeparture = data.departureEpoch;
-    let depEpoch = (reqDeparture && typeof reqDeparture === 'number' && Number.isFinite(reqDeparture))
-      ? reqDeparture : Date.now();
+  // Also stops a double post when the first request timed out on the phone.
+  if (await findClashingRide(me, rideWindow({ status: 'available', expiresAt, totalDistance }))) {
+    throw new HttpError(409, 'You already have a ride around this time.', 'RIDE_CLASH');
+  }
 
-    const now = Date.now();
-    // Allow rides to be scheduled up to 7 days in advance
-    depEpoch = Math.max(depEpoch, now); // Can't depart in the past
-    depEpoch = Math.min(depEpoch, now + 7 * 24 * 60 * 60 * 1000);
+  const ride = await Ride.create({
+    riderEmail: me,
+    riderName: req.user.name,
+    driverVerificationStatus: req.user.verificationStatus,
+    pickupLocation, pickupLat: pickup.lat, pickupLng: pickup.lng,
+    destination, destLat: drop.lat, destLng: drop.lng,
+    pickupCoords: { type: 'Point', coordinates: [pickup.lng, pickup.lat] },
+    departureTime, expiresAt, fare, vehicleType, totalSeats,
+    availableSeats: totalSeats,
+    routePath, totalDistance, routePreference,
+  });
 
-    // Ride expires exactly 15 minutes after the departure time
-    data.expiresAt = depEpoch + (15 * 60 * 1000);
-    data.departureEpoch = depEpoch; // Save actual departure epoch
-    if (data.pickupLng != null && data.pickupLat != null) {
-      data.pickupCoords = {
-        type: 'Point',
-        coordinates: [data.pickupLng, data.pickupLat]
-      };
-    }
-    // Server-side safety: cap route points to keep documents small
-    if (data.routePath && data.routePath.length > MAX_ROUTE_POINTS) {
-      const raw = data.routePath;
-      const sampled = [];
-      const step = (raw.length - 1) / (MAX_ROUTE_POINTS - 1);
-      for (let i = 0; i < MAX_ROUTE_POINTS - 1; i++) {
-        sampled.push(raw[Math.round(i * step)]);
-      }
-      sampled.push(raw[raw.length - 1]);
-      data.routePath = sampled;
-    }
-    const driver = await User.findOne({ email: data.riderEmail }, { verificationStatus: 1 });
-    data.driverVerificationStatus = driver?.verificationStatus || 'none';
+  const rideId = ride._id.toString();
+  req.joinUserToRide(me, rideId);
+  // People looking at search results refresh them; no ride details are sent.
+  req.emitRidePublic(rideId, 'ride_created', { rideId });
+  res.status(201).json({ success: true, ride: toClientRide(ride) });
+});
 
-    const newRide = new Ride(data);
-    await newRide.save();
-
-    // Join driver into the ride's socket room
-    const rideId = newRide._id.toString();
-    req.joinUserToRide(data.riderEmail, rideId);
-
-    res.status(201).json({ success: true, ride: newRide });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
-
-// ── Cancel ride — scoped to room ─────────────────────────────────────────────
-exports.cancelRide = async (req, res) => {
-  try {
-    if (!isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: 'Invalid ride ID.' });
-    }
-    const ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: "Ride not found" });
-
-    // Ownership check: only the driver (or admin) can cancel
-    const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
-    if (req.user.email !== ride.riderEmail && !ADMIN_EMAILS.includes(req.user.email)) {
-      return res.status(403).json({ error: 'Only the ride driver can cancel this ride.' });
-    }
-
-    if (['completed', 'cancelled'].includes(ride.status)) {
-      return res.status(400).json({ error: `Ride is already ${ride.status}.` });
-    }
-
-    // Auto-decline all pending requests before cancelling
-    const notifiedRequesters = [];
-    if (ride.requests && ride.requests.length > 0) {
-      for (const requester of ride.requests) {
-        if (!ride.declined.includes(requester)) {
-          ride.declined.push(requester);
-        }
-        notifiedRequesters.push(requester);
-        req.removeUserFromRide(requester, req.params.id);
-      }
-      ride.requests = [];
-    }
-
-    ride.status = 'cancelled';
-    await ride.save();
-
-    const finalPayload = { rideId: req.params.id, ride: decodeRiderDetailsForSocket(ride.toJSON()) };
-
-    for (const requester of notifiedRequesters) {
-      req.emitToUser(requester, 'ride_cancelled', finalPayload);
-    }
-    // Notify passengers individually (they may have lost room membership after reconnect)
-    for (const passenger of (ride.passengers || [])) {
-      req.emitToUser(passenger, 'ride_cancelled', finalPayload);
-    }
-    req.emitRideEvent(req.params.id, 'ride_cancelled', finalPayload);
-    req.emitRidePublic(req.params.id, 'ride_cancelled', finalPayload);
-    res.status(200).json({ success: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
+// ── Cancel ride ──────────────────────────────────────────────────────────────
+exports.cancelRide = handle('cancelRide', async (req, res) => {
+  const isAdmin = isAdminEmail(req.user.email);
+  let requesters = [];
+  const ride = await mutateRide(req.params.id, (r) => {
+    if (req.user.email !== r.riderEmail && !isAdmin) throw new HttpError(403, 'Only the ride driver can cancel this ride.');
+    if (['completed', 'cancelled'].includes(r.status)) throw new HttpError(400, `Ride is already ${r.status}.`);
+    if (r.status === 'started' && !isAdmin) throw new HttpError(400, 'This ride has started. End it instead.');
+    requesters = declineAllRequests(r);
+    r.status = 'cancelled';
+  });
+  notifyRemoved(req, requesters, 'ride_cancelled', ride);
+  notifyRide(req, 'ride_cancelled', ride);
+  notifyPublic(req, 'ride_cancelled', ride);
+  res.status(200).json({ success: true });
+});
 
 // ── Wipe all — global broadcast (admin only) ────────────────────────────────
-exports.deleteAllRides = async (req, res) => {
-  try {
-    await Ride.deleteMany({});
-    req.io.emit('database_wiped');
-    res.status(200).json({ success: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
+exports.deleteAllRides = handle('deleteAllRides', async (req, res) => {
+  await Ride.deleteMany({});
+  logger.warn('All rides were wiped by an admin.');
+  req.io.emit('all_rides_wiped', { success: true });
+  res.status(200).json({ success: true });
+});
 
-// ── Request a ride — join requester + scoped emit ────────────────────────────
-exports.requestRide = async (req, res) => {
-  let retries = 5;
-  while (retries > 0) {
-    try {
-      const { riderName, seats, computedFare, computedDistance, startIndex, endIndex, pickupLat, pickupLng, destLat, destLng, pickupLocation, destination } = req.body;
-      const riderEmail = req.user.email;
+// ── Request a ride ───────────────────────────────────────────────────────────
+exports.requestRide = handle('requestRide', async (req, res) => {
+  const me = req.user.email;
+  const { body } = req;
+  const seats = Number(body.seats);
+  if (!Number.isInteger(seats) || seats < 1 || seats > 8) throw new HttpError(400, 'Seats must be an integer between 1 and 8.');
+  const pickup = parseCoords(body.pickupLat, body.pickupLng);
+  const drop = parseCoords(body.destLat, body.destLng);
+  if (!pickup || !drop) throw new HttpError(400, 'Choose a valid pickup and destination.');
 
-      const seatCount = parseInt(seats);
-      if (isNaN(seatCount) || seatCount <= 0 || seatCount > 8) {
-        return res.status(400).json({ error: "Seats must be an integer between 1 and 8." });
-      }
+  const ride = await mutateRide(req.params.id, async (r) => {
+    if (r.riderEmail === me) throw new HttpError(400, 'You cannot request your own ride.');
+    if (r.requests.includes(me) || r.passengers.includes(me)) throw new HttpError(400, 'You have already requested or joined this ride.');
+    if (r.declined.includes(me)) throw new HttpError(400, 'You were already declined for this ride.');
+    if (r.kicked.includes(me)) throw new HttpError(400, 'You were removed from this ride.');
+    if (['started', 'completed', 'cancelled'].includes(r.status)) throw new HttpError(400, `This ride is already ${r.status}.`);
+    if (r.expiresAt && r.expiresAt < Date.now()) throw new HttpError(400, 'This ride has expired.');
 
-      if (startIndex == null || endIndex == null || startIndex >= endIndex) {
-        return res.status(400).json({ error: "Invalid pickup/destination segment indices." });
-      }
-      // Bounds check: indices must be within the route
-      const parsedStart = parseInt(startIndex);
-      const parsedEnd = parseInt(endIndex);
-
-      const ride = await Ride.findById(req.params.id);
-      if (!ride) return res.status(404).json({ error: "Ride not found" });
-
-      if (
-        isNaN(parsedStart) || isNaN(parsedEnd) ||
-        parsedStart < 0 || parsedEnd <= 0 ||
-        parsedStart >= parsedEnd ||
-        parsedEnd >= ride.routePath.length
-      ) {
-        return res.status(400).json({ error: "Invalid segment indices. Must be within route bounds." });
-      }
-
-      // Prevent driver from requesting their own ride
-      if (ride.riderEmail === riderEmail) {
-        return res.status(400).json({ error: "You cannot request your own ride." });
-      }
-
-      // Prevent requesting an expired ride
-      if (ride.expiresAt && ride.expiresAt < Date.now()) {
-        return res.status(400).json({ error: "This ride has expired." });
-      }
-
-      // Prevent duplicate requests (arrays now store emails)
-      if (ride.requests.includes(riderEmail) || ride.passengers.includes(riderEmail)) {
-        return res.status(400).json({ error: "You have already requested or joined this ride." });
-      }
-      if (ride.declined.includes(riderEmail)) {
-        return res.status(400).json({ error: "You were already declined for this ride." });
-      }
-      if (ride.kicked.includes(riderEmail)) {
-        return res.status(400).json({ error: "You were removed from this ride." });
-      }
-      if (['started', 'completed', 'cancelled'].includes(ride.status)) {
-        return res.status(400).json({ error: `This ride is already ${ride.status}.` });
-      }
-
-      // For requests: count passengers + existing requests to prevent overbooking
-      if (!checkCapacityForRequest(ride, startIndex, endIndex, seats)) {
-        return res.status(400).json({ error: "Capacity exceeded for this segment" });
-      }
-
-      ride.requests.push(riderEmail);
-      if (!ride.riderDetails) ride.riderDetails = new Map();
-      const safeEmail = emailToKey(riderEmail);
-      // Server-side fare recalculation to prevent client-side manipulation
-      let serverFare = computedFare;
-      if (ride.routePath && ride.routePath.length >= 2 && parsedEnd <= ride.routePath.length) {
-        let tripDist = 0;
-        const sampleCount = 100;
-        const distStep = Math.max(1, Math.floor((parsedEnd - parsedStart) / sampleCount));
-        for (let i = parsedStart; i < parsedEnd; i += distStep) {
-          const nextIdx = Math.min(i + distStep, parsedEnd);
-          tripDist += turf.distance(
-            turf.point([ride.routePath[i].lng, ride.routePath[i].lat]),
-            turf.point([ride.routePath[nextIdx].lng, ride.routePath[nextIdx].lat]),
-            { units: 'kilometers' }
-          );
-        }
-        let percentage = tripDist / (ride.totalDistance || tripDist || 1);
-        if (percentage > 1) percentage = 1;
-        serverFare = percentage >= 0.99 ? ride.fare : Math.round(ride.fare * percentage);
-      }
-      if (serverFare < 1) serverFare = 1;
-
-      ride.riderDetails.set(safeEmail, {
-        pickupLat, pickupLng, destLat, destLng, pickupLocation, destination,
-        fare: serverFare, distance: computedDistance, seats: seatCount,
-        startIndex: parsedStart, endIndex: parsedEnd, paid: false, riderName: riderName || '',
-        verificationStatus: req.user.verificationStatus || 'none'
-      });
-
-      const updateResult = await Ride.findOneAndUpdate(
-        { _id: ride._id, optimisticLock: ride.optimisticLock },
-        {
-          $set: {
-            requests: [...ride.requests],
-            riderDetails: ride.riderDetails
-          },
-          $inc: { optimisticLock: 1 }
-        },
-        { new: true }
-      );
-
-      if (!updateResult) {
-        retries--;
-        if (retries === 0) {
-          return res.status(409).json({
-            error: 'Concurrent modification detected. Please retry.',
-            code: 'OPTIMISTIC_LOCK_CONFLICT'
-          });
-        }
-        // Random jitter between 20ms and 100ms
-        await new Promise(r => setTimeout(r, Math.random() * 80 + 20));
-        continue;
-      }
-
-      const rideId = updateResult._id.toString();
-      req.joinUserToRide(riderEmail, rideId);
-
-      const ridePayload = decodeRiderDetailsForSocket(updateResult.toJSON());
-      req.emitRideEvent(rideId, 'new_ride_request', { rideId, ride: ridePayload });
-      req.emitRidePublic(rideId, 'new_ride_request', { rideId, ride: ridePayload });
-      req.emitToUser(ride.riderEmail, 'new_ride_request', { rideId, ride: ridePayload });
-      req.emitToUser(riderEmail, 'new_ride_request', { rideId, ride: ridePayload });
-
-      return res.status(200).json({ success: true });
-    } catch (err) {
-      return res.status(500).json({ error: err.message });
+    // Route span, distance and fare come from the map, never from the client.
+    const match = matchRideSegment(r, pickup, drop, MAX_SEARCH_RADIUS_M);
+    if (!match) throw new HttpError(400, 'Your pickup or drop is too far from this route.');
+    if (seatsLeftBetween(r, match.startIndex, match.endIndex) < seats) {
+      throw new HttpError(400, 'Not enough seats left on this part of the route.');
     }
-  }
-};
-
-// ── Accept a rider — scoped emit ─────────────────────────────────────────────
-exports.acceptRider = async (req, res) => {
-  let retries = 5;
-  while (retries > 0) {
-    try {
-      const passengerEmail = decodeURIComponent(req.params.passengerEmail || '').toLowerCase().trim();
-      let ride = await Ride.findById(req.params.id);
-      if (!ride) return res.status(404).json({ error: "Ride not found" });
-      if (req.user.email !== ride.riderEmail) return res.status(403).json({ error: 'Only the ride driver can perform this action.' });
-
-      // Prevent duplicate acceptance
-      if (ride.passengers.includes(passengerEmail)) {
-        return res.status(400).json({ error: "Already accepted" });
-      }
-      // Must still be in requests
-      if (!ride.requests.includes(passengerEmail)) {
-        return res.status(400).json({ error: "Request not found" });
-      }
-
-      const riderDetail = getRiderDetail(ride, passengerEmail);
-      if (!riderDetail) {
-        return res.status(400).json({ error: "Rider details not found" });
-      }
-
-      // Final capacity check (sweep-line check)
-      if (!checkCapacity(ride, riderDetail.startIndex, riderDetail.endIndex, riderDetail.seats)) {
-        return res.status(400).json({ error: "Not enough capacity" });
-      }
-
-      // Move from requests to passengers
-      ride.requests = ride.requests.filter(r => r !== passengerEmail);
-      ride.passengers.push(passengerEmail);
-
-      // Update paid status if needed (though driver accept usually doesn't set paid = true)
-      // riderDetail is updated inside the Map indirectly if we use set
-      ride.riderDetails.set(emailToKey(passengerEmail), riderDetail);
-
-      if (ride.status === 'available') ride.status = 'accepted';
-
-      // Auto-decline any remaining requests that no longer fit the capacity
-      const toDecline = [];
-      const remainingRequests = [...ride.requests];
-      for (const rName of remainingRequests) {
-        const pd = getRiderDetail(ride, rName);
-        if (pd) {
-          if (!checkCapacity(ride, pd.startIndex, pd.endIndex, pd.seats)) {
-            toDecline.push(rName);
-          }
-        }
-      }
-
-      for (const rName of toDecline) {
-        ride.requests = ride.requests.filter(r => r !== rName);
-        ride.declined.push(rName);
-        req.emitToUser(rName, 'ride_cancelled', { rideId: ride._id.toString(), ride: decodeRiderDetailsForSocket(ride.toJSON()) });
-        req.removeUserFromRide(rName, ride._id.toString());
-      }
-
-      // Check if the ride is completely full across ALL segments.
-      // For nonstop / shared_start: simple seat sum is enough.
-      // For flexible: we must check if even 1 extra seat fits ANYWHERE.
-      if (ride.routePreference === 'nonstop' || ride.routePreference === 'shared_start') {
-        let totalUsed = 0;
-        for (const pName of ride.passengers) {
-          const pd = getRiderDetail(ride, pName);
-          totalUsed += pd?.seats || 1;
-        }
-        if (totalUsed >= ride.totalSeats) {
-          ride.status = 'full';
-        }
-      } else {
-        // Flexible: the ride is "full" only if EVERY segment along the route
-        // is at totalSeats capacity.  Build the sweep-line of accepted
-        // passengers and check that the minimum occupancy never drops below
-        // totalSeats.  If any segment has room, new passengers could still
-        // board there.
-        const kickedSet = new Set(ride.kicked || []);
-        const droppedSet = new Set(ride.droppedPassengers || []);
-        const segChanges = [];
-        for (const pName of ride.passengers) {
-          if (kickedSet.has(pName) || droppedSet.has(pName)) continue;
-          const p = getRiderDetail(ride, pName);
-          if (p) {
-            segChanges.push({ index: p.startIndex, change: p.seats });
-            segChanges.push({ index: p.endIndex, change: -p.seats });
-          }
-        }
-        segChanges.sort((a, b) => a.index - b.index || a.change - b.change);
-
-        let cur = 0;
-        let minOccupancy = 0;  // minimum occupancy seen across all segments
-        let maxOccupancy = 0;
-        for (const c of segChanges) {
-          cur += c.change;
-          if (cur > maxOccupancy) maxOccupancy = cur;
-          if (cur < minOccupancy) minOccupancy = cur;
-        }
-        // The ride is full only when PEAK occupancy is at capacity AND there is
-        // no segment where occupancy dips.  Simpler: ride is full if peak == totalSeats
-        // and min occupancy (in any active region) also == totalSeats.  But the
-        // easiest correct check: is there room for 1 seat on at least some segment?
-        // We know the ride is full if maxOccupancy >= totalSeats — because the
-        // sweep only adds occupied segments, and if the peak is at totalSeats it
-        // means somewhere is full.  But another segment might not be.  The only
-        // time it's truly "full everywhere" is when no [start..end] interval
-        // can fit 1 seat.  The simplest correct approach: try every passenger's
-        // segment boundary as a test interval.
-        // Actually: if maxOccupancy >= totalSeats it doesn't mean all segments
-        // are full.  We should NOT mark as full unless it is truly impossible for
-        // any sub-segment to accommodate even 1 seat.  The conservative safe
-        // approach: mark full only when all segments are at capacity.
-        // For simplicity and correctness, just leave as 'accepted' for flexible
-        // — the search already handles per-segment capacity properly.
-        // We mark full only when EVERY point along the route is at full capacity.
-        // This is true when the minimum point-occupancy across the entire active
-        // range equals totalSeats.
-        // Build occupancy at every event boundary:
-        let isFull = false;
-        if (ride.passengers.length > 0 && segChanges.length > 0) {
-          const routeLength = (ride.routePath || []).length;
-          // The first event is the earliest passenger pickup index.
-          // If it's > 0, the segment [0, firstEvent) has 0 occupancy → not full.
-          const firstEventIndex = segChanges[0].index;
-          // After processing all events, occupancy returns to 0.
-          // The last event is the latest drop-off. If it's before the route end,
-          // the segment [lastEvent, routeEnd) has 0 occupancy → not full.
-          const lastEventIndex = segChanges[segChanges.length - 1].index;
-
-          if (firstEventIndex > 0 || lastEventIndex < routeLength - 1) {
-            // There are uncovered segments at the start/end of the route
-            // where occupancy is 0, so the ride is NOT full.
-            isFull = false;
-          } else {
-            // All events span the entire route — check each segment between events
-            let occ = 0;
-            let allFull = true;
-            for (let i = 0; i < segChanges.length; i++) {
-              occ += segChanges[i].change;
-              if (i < segChanges.length - 1 && segChanges[i + 1].index > segChanges[i].index) {
-                if (occ < ride.totalSeats) {
-                  allFull = false;
-                  break;
-                }
-              }
-            }
-            isFull = allFull && maxOccupancy >= ride.totalSeats;
-          }
-        }
-        if (isFull) {
-          ride.status = 'full';
-        }
-      }
-
-      const updateResult = await Ride.findOneAndUpdate(
-        {
-          _id: ride._id,
-          optimisticLock: ride.optimisticLock,
-          requests: passengerEmail
-        },
-        {
-          $set: {
-            status: ride.status,
-            passengers: ride.passengers,
-            requests: ride.requests,
-            declined: ride.declined,
-            riderDetails: ride.riderDetails,
-          },
-          $inc: { optimisticLock: 1 }
-        },
-        { new: true }
-      );
-
-      if (!updateResult) {
-        retries--;
-        if (retries === 0) {
-          return res.status(409).json({
-            error: 'Concurrent modification detected. The ride state changed. Please retry.',
-            code: 'OPTIMISTIC_LOCK_CONFLICT'
-          });
-        }
-        await new Promise(r => setTimeout(r, Math.random() * 80 + 20));
-        continue;
-      }
-
-      const rideId = updateResult._id.toString();
-      const decodedFullRide = decodeRiderDetailsForSocket(updateResult.toJSON());
-
-      // Re-join the accepted passenger into the ride room (they may have
-      // reconnected since their request, losing transient room membership)
-      req.joinUserToRide(passengerEmail, rideId);
-
-      const participants = new Set([
-        decodedFullRide.riderEmail,
-        ...(decodedFullRide.passengers || []),
-        ...(decodedFullRide.requests || [])
-      ]);
-
-      for (const p of participants) {
-        req.emitToUser(p, 'ride_accepted', {
-          rideId,
-          ride: sanitizeRideForBroadcast(decodedFullRide, p)
-        });
-      }
-
-      // Also broadcast to the ride room so that active listeners (e.g. LiveTrackingScreen) update immediately
-      req.emitRideEvent(rideId, 'ride_updated', { rideId, ride: decodedFullRide });
-      req.emitRidePublic(rideId, 'ride_updated', { rideId, ride: decodedFullRide });
-
-      return res.status(200).json(viewForReq(req, updateResult));
-    } catch (err) {
-      return res.status(500).json({ error: err.message });
-    }
-  }
-};
-
-// ── Decline — scoped emit ────────────────────────────────────────────────────
-exports.declineRider = async (req, res) => {
-  try {
-    const passengerEmail = decodeURIComponent(req.params.passengerEmail || '').toLowerCase().trim();
-    let ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: "Ride not found" });
-    if (req.user.email !== ride.riderEmail && req.user.email !== passengerEmail) {
-      return res.status(403).json({ error: 'Only the driver or the requester can perform this action.' });
+    if (await findClashingRide(me, rideWindow(r), r._id)) {
+      throw new HttpError(409, 'You already have a ride around this time.', 'RIDE_CLASH');
     }
 
-    if (ride.declined.includes(passengerEmail)) {
-      return res.status(400).json({ error: "User has already been declined." });
-    }
-    if (!ride.requests.includes(passengerEmail)) {
-      return res.status(400).json({ error: "User is not in the pending requests." });
-    }
-
-    ride.requests = ride.requests.filter(r => r !== passengerEmail);
-    // Only add to declined list if the driver is the one declining the request
-    if (req.user.email === ride.riderEmail && !ride.declined.includes(passengerEmail)) {
-      ride.declined.push(passengerEmail);
-    }
-
-    // If the rider cancels their own request, track it so it shows in their history
-    if (req.user.email === passengerEmail && !ride.cancelledRequests.includes(passengerEmail)) {
-      ride.cancelledRequests.push(passengerEmail);
-    }
-
-    if (ride.requests.length === 0 && ride.passengers.length === 0 && ride.status !== 'started') {
-      ride.status = 'available';
-    }
-
-    await ride.save();
-    const rideId = ride._id.toString();
-    const ridePayload = decodeRiderDetailsForSocket(ride.toJSON());
-    // Fix: Emit 'ride_cancelled' to the declined requester. Note: we do NOT emit 'ride_accepted' 
-    // to the room to avoid false UI updates for others.
-    req.emitToUser(passengerEmail, 'ride_cancelled', { rideId, ride: ridePayload });
-    // Notify the ride room (driver + other participants) so their UI updates in real-time
-    req.emitRideEvent(rideId, 'ride_updated', { rideId, ride: ridePayload });
-    req.emitRidePublic(rideId, 'ride_updated', { rideId, ride: ridePayload });
-    // Also notify the driver directly in case they lost room membership
-    req.emitToUser(ride.riderEmail, 'ride_updated', { rideId, ride: ridePayload });
-    req.removeUserFromRide(passengerEmail, rideId);
-    res.status(200).json(viewForReq(req, ride));
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
-
-// ── Kick passenger — scoped emit + targeted notify ──────────────────────────
-exports.kickPassenger = async (req, res) => {
-  try {
-    const passengerEmail = decodeURIComponent(req.params.passengerEmail || '').toLowerCase().trim();
-    let ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: "Ride not found" });
-    if (req.user.email !== ride.riderEmail) return res.status(403).json({ error: 'Only the ride driver can perform this action.' });
-
-    // Cannot kick yourself (the driver)
-    if (ride.riderEmail === passengerEmail) {
-      return res.status(400).json({ error: "Driver cannot kick themselves." });
-    }
-    // Must be a passenger or requester to be kicked
-    const isPassenger = ride.passengers.includes(passengerEmail);
-    const isRequester = ride.requests.includes(passengerEmail);
-    if (!isPassenger && !isRequester) {
-      return res.status(400).json({ error: "User is not a passenger or requester on this ride." });
-    }
-    if (ride.kicked.includes(passengerEmail)) {
-      return res.status(400).json({ error: "User has already been kicked." });
-    }
-
-    ride.passengers = ride.passengers.filter(p => p !== passengerEmail);
-    ride.requests = ride.requests.filter(p => p !== passengerEmail);
-    ride.boardedPassengers = ride.boardedPassengers.filter(p => p !== passengerEmail);
-    ride.arrivedAt = ride.arrivedAt.filter(p => p !== passengerEmail);
-    ride.kicked.push(passengerEmail);
-
-    // Save kickedAt timestamp in riderDetails for duration calculation
-    const riderDetail = getRiderDetail(ride, passengerEmail);
-    if (riderDetail) {
-      riderDetail.kickedAt = new Date();
-      const safeName = emailToKey(passengerEmail);
-      ride.riderDetails.set(safeName, riderDetail);
-    }
-
-    // If kicking freed capacity, update status appropriately, but only if the ride hasn't started or completed
-    if (ride.status !== 'started' && ride.status !== 'completed' && ride.status !== 'cancelled') {
-      if (ride.passengers.length === 0) {
-        ride.status = 'available';
-      } else if (ride.status === 'full') {
-        ride.status = 'accepted';
-      }
-    }
-
-    await ride.save();
-    const rideId = ride._id.toString();
-    const payload = { rideId, kickedUser: passengerEmail, ride: decodeRiderDetailsForSocket(ride.toJSON()) };
-    req.emitRideEvent(rideId, 'passenger_kicked', payload);
-    // Broadcast the updated capacity to the search room so it immediately reappears
-    req.emitRidePublic(rideId, 'ride_updated', { rideId, ride: payload.ride });
-    // Also target the kicked user directly (they may have left the room)
-    req.emitToUser(passengerEmail, 'passenger_kicked', payload);
-    // Notify the driver directly in case they lost room membership
-    req.emitToUser(ride.riderEmail, 'passenger_kicked', payload);
-    req.removeUserFromRide(passengerEmail, rideId);
-    res.status(200).json(viewForReq(req, ride));
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
-
-// ── Driver arrived — scoped emit ─────────────────────────────────────────────
-exports.driverArrived = async (req, res) => {
-  try {
-    const passengerEmail = decodeURIComponent(req.params.passengerEmail || '').toLowerCase().trim();
-    let ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: "Ride not found" });
-    if (req.user.email !== ride.riderEmail) return res.status(403).json({ error: 'Only the ride driver can perform this action.' });
-
-    if (ride.status !== 'started') {
-      return res.status(400).json({ error: "First start the ride" });
-    }
-
-    const arrivedAt = [...(ride.arrivedAt || [])];
-
-    if (ride.routePreference === 'flexible') {
-      if (!ride.passengers.includes(passengerEmail)) {
-        return res.status(400).json({ error: "User is not an accepted passenger on this ride." });
-      }
-      if (ride.droppedPassengers && ride.droppedPassengers.includes(passengerEmail)) {
-        return res.status(400).json({ error: "Passenger has already been dropped off." });
-      }
-      if (arrivedAt.includes(passengerEmail)) {
-        return res.status(400).json({ error: "Already marked as arrived." });
-      }
-      const riderDetail = getRiderDetail(ride, passengerEmail);
-      const neededSeats = riderDetail?.seats || 1;
-      let currentlyOccupied = 0;
-      for (const pName of ride.boardedPassengers) {
-        currentlyOccupied += getRiderDetail(ride, pName)?.seats || 1;
-      }
-      if (currentlyOccupied + neededSeats > ride.totalSeats) {
-        return res.status(400).json({ error: "Car capacity reached" });
-      }
-      arrivedAt.push(passengerEmail);
-    } else if (ride.routePreference === 'nonstop' || ride.routePreference === 'shared_start') {
-      for (const pName of ride.passengers) {
-        if (!arrivedAt.includes(pName) &&
-          !ride.boardedPassengers.includes(pName) &&
-          !ride.droppedPassengers.includes(pName)) {
-          arrivedAt.push(pName);
-        }
-      }
-    }
-
-    const updateResult = await Ride.findOneAndUpdate(
-      {
-        _id: ride._id,
-        optimisticLock: ride.optimisticLock,
-      },
-      {
-        $set: { arrivedAt },
-        $inc: { optimisticLock: 1 }
-      },
-      { new: true }
-    );
-
-    if (!updateResult) {
-      return res.status(409).json({
-        error: 'Concurrent modification detected. Please retry.',
-        code: 'OPTIMISTIC_LOCK_CONFLICT'
-      });
-    }
-
-    const rideId = updateResult._id.toString();
-    const payload = { rideId, riderName: passengerEmail, ride: decodeRiderDetailsForSocket(updateResult.toJSON()) };
-    req.emitRideEvent(rideId, 'driver_arrived', payload);
-
-    // Notify all participants individually so they get the update regardless of room state
-    const allParticipants = new Set([
-      updateResult.riderEmail,
-      ...(updateResult.passengers || []),
-      ...(updateResult.requests || [])
-    ]);
-    for (const p of allParticipants) {
-      req.emitToUser(p, 'driver_arrived', payload);
-    }
-
-    res.status(200).json(viewForReq(req, updateResult));
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
-
-// ── Board passenger — scoped emit ────────────────────────────────────────────
-exports.boardPassenger = async (req, res) => {
-  try {
-    const passengerEmail = decodeURIComponent(req.params.passengerEmail || '').toLowerCase().trim();
-    let ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: "Ride not found" });
-    if (ride.status !== 'started') {
-      return res.status(400).json({ error: "Passenger must be accepted before boarding." });
-    }
-    if (ride.kicked.includes(passengerEmail) || ride.declined.includes(passengerEmail)) {
-      return res.status(400).json({ error: "User is kicked or declined from this ride." });
-    }
-    if (!ride.passengers.includes(passengerEmail)) {
-      return res.status(400).json({ error: "Passenger must be accepted before boarding." });
-    }
-    if (ride.boardedPassengers.includes(passengerEmail)) {
-      return res.status(400).json({ error: "Passenger is already boarded." });
-    }
-
-    let currentlyOccupied = 0;
-    for (const pName of ride.boardedPassengers) {
-      currentlyOccupied += getRiderDetail(ride, pName)?.seats || 1;
-    }
-    const toBoard = getRiderDetail(ride, passengerEmail)?.seats || 1;
-
-    if (currentlyOccupied + toBoard > ride.totalSeats) {
-      return res.status(400).json({ error: "Physical car is full!" });
-    }
-
-    // Prepare updated fields
-    const boardedPassengers = [...ride.boardedPassengers, passengerEmail];
-    const riderDetailBoard = getRiderDetail(ride, passengerEmail);
-    if (riderDetailBoard) {
-      riderDetailBoard.boardedAt = new Date();
-      const safeName = emailToKey(passengerEmail);
-      ride.riderDetails.set(safeName, riderDetailBoard);
-    }
-    const arrivedAt = (ride.arrivedAt || []).filter(p => p !== passengerEmail);
-
-    const updateResult = await Ride.findOneAndUpdate(
-      {
-        _id: ride._id,
-        optimisticLock: ride.optimisticLock,
-        boardedPassengers: { $ne: passengerEmail } // atomic guard: not already boarded
-      },
-      {
-        $set: {
-          boardedPassengers,
-          arrivedAt,
-          riderDetails: ride.riderDetails,
-        },
-        $inc: { optimisticLock: 1 }
-      },
-      { new: true }
-    );
-
-    if (!updateResult) {
-      return res.status(409).json({
-        error: 'Action already processed or concurrent modification. Please retry.',
-        code: 'OPTIMISTIC_LOCK_CONFLICT'
-      });
-    }
-
-    const rideId = updateResult._id.toString();
-    const payload = { rideId, riderName: passengerEmail, ride: decodeRiderDetailsForSocket(updateResult.toJSON()) };
-    req.emitRideEvent(rideId, 'passenger_boarded', payload);
-
-    // Notify all participants individually
-    const allParticipants = new Set([
-      updateResult.riderEmail,
-      ...(updateResult.passengers || []),
-      ...(updateResult.requests || [])
-    ]);
-    for (const p of allParticipants) {
-      req.emitToUser(p, 'passenger_boarded', payload);
-    }
-
-    res.status(200).json(viewForReq(req, updateResult));
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
-
-// ── Drop-off passenger — scoped emit ─────────────────────────────────────────
-exports.dropOffPassenger = async (req, res) => {
-  try {
-    const passengerEmail = decodeURIComponent(req.params.passengerEmail || '').toLowerCase().trim();
-    let ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: "Ride not found" });
-    if (req.user.email !== ride.riderEmail) return res.status(403).json({ error: 'Only the ride driver can perform this action.' });
-
-    if (ride.status !== 'started') {
-      return res.status(400).json({ error: "Ride must be started before dropping off passengers." });
-    }
-    if (!ride.boardedPassengers.includes(passengerEmail)) {
-      return res.status(400).json({ error: "Passenger is not currently boarded." });
-    }
-    if (ride.droppedPassengers && ride.droppedPassengers.includes(passengerEmail)) {
-      return res.status(400).json({ error: "Passenger has already been dropped off." });
-    }
-
-    const boardedPassengers = ride.boardedPassengers.filter(p => p !== passengerEmail);
-    const passengers = ride.passengers.filter(p => p !== passengerEmail);
-
-    const droppedPassengers = [...(ride.droppedPassengers || [])];
-    if (!droppedPassengers.includes(passengerEmail)) {
-      droppedPassengers.push(passengerEmail);
-    }
-    const riderDetailDrop = getRiderDetail(ride, passengerEmail);
-    if (riderDetailDrop) {
-      riderDetailDrop.droppedAt = new Date();
-      const safeName = emailToKey(passengerEmail);
-      ride.riderDetails.set(safeName, riderDetailDrop);
-    }
-
-    const updateResult = await Ride.findOneAndUpdate(
-      {
-        _id: ride._id,
-        optimisticLock: ride.optimisticLock,
-        droppedPassengers: { $ne: passengerEmail } // atomic guard: not already dropped
-      },
-      {
-        $set: {
-          boardedPassengers,
-          passengers,
-          droppedPassengers,
-          riderDetails: ride.riderDetails,
-        },
-        $inc: { optimisticLock: 1 }
-      },
-      { new: true }
-    );
-
-    if (!updateResult) {
-      return res.status(409).json({
-        error: 'Action already processed or concurrent modification. Please retry.',
-        code: 'OPTIMISTIC_LOCK_CONFLICT'
-      });
-    }
-
-    const rideId = updateResult._id.toString();
-    const fare = getRiderDetail(updateResult, passengerEmail)?.fare;
-    const payload = {
-      rideId,
-      riderName: passengerEmail,
-      fare,
-      ride: decodeRiderDetailsForSocket(updateResult.toJSON())
-    };
-    req.emitRideEvent(rideId, 'passenger_dropped', payload);
-
-    // Notify all participants individually
-    const allParticipants = new Set([
-      updateResult.riderEmail,
-      ...(updateResult.passengers || []),
-      ...(updateResult.requests || []),
-      ...(updateResult.droppedPassengers || [])
-    ]);
-    for (const p of allParticipants) {
-      req.emitToUser(p, 'passenger_dropped', payload);
-    }
-
-    req.removeUserFromRide(passengerEmail, rideId);
-    res.status(200).json(viewForReq(req, updateResult));
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
-
-// ── Passenger pays — scoped emit ─────────────────────────────────────────────
-exports.passengerPays = async (req, res) => {
-  try {
-    const passengerEmail = decodeURIComponent(req.params.passengerEmail || '').toLowerCase().trim();
-    let ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: "Ride not found" });
-    if (req.user.email !== passengerEmail) return res.status(403).json({ error: 'You can only mark yourself as paid.' });
-
-    const detail = getRiderDetail(ride, passengerEmail);
-    if (!detail) {
-      return res.status(400).json({ error: "Rider details not found for this passenger." });
-    }
-    if (!ride.passengers.includes(passengerEmail) && !ride.boardedPassengers.includes(passengerEmail) && !(ride.droppedPassengers && ride.droppedPassengers.includes(passengerEmail))) {
-      return res.status(400).json({ error: "Only accepted passengers can make payments." });
-    }
-    if (detail.paid) {
-      return res.status(400).json({ error: "Passenger has already paid." });
-    }
-
-    detail.paid = true;
-    const safeName = emailToKey(passengerEmail);
-    ride.riderDetails.set(safeName, detail);
-
-    if (!ride.paidPassengers) ride.paidPassengers = [];
-    if (!ride.paidPassengers.includes(passengerEmail)) {
-      ride.paidPassengers.push(passengerEmail);
-    }
-
-    await ride.save();
-    const rideId = ride._id.toString();
-    const paidPayload = { rideId, riderName: passengerEmail, ride: decodeRiderDetailsForSocket(ride.toJSON()) };
-    req.emitRideEvent(rideId, 'passenger_paid', paidPayload);
-    // Notify driver and payer directly in case they lost room membership
-    req.emitToUser(ride.riderEmail, 'passenger_paid', paidPayload);
-    req.emitToUser(passengerEmail, 'passenger_paid', paidPayload);
-    res.status(200).json(viewForReq(req, ride));
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
-
-// ── Start ride — scoped emit ─────────────────────────────────────────────────
-exports.startRide = async (req, res) => {
-  try {
-    let ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: "Ride not found" });
-    if (req.user.email !== ride.riderEmail) return res.status(403).json({ error: 'Only the ride driver can perform this action.' });
-
-    if (['started', 'completed', 'cancelled'].includes(ride.status)) {
-      return res.status(400).json({ error: `Cannot start a ride that is already ${ride.status}.` });
-    }
-
-    const declined = [...(ride.declined || [])];
-    if (ride.requests && ride.requests.length > 0) {
-      const pendingReqs = [...ride.requests];
-      for (const requester of pendingReqs) {
-        if (!declined.includes(requester)) {
-          declined.push(requester);
-        }
-      }
-    }
-
-    const arrivedAt = [...(ride.arrivedAt || [])];
-    if (ride.routePreference === 'nonstop' || ride.routePreference === 'shared_start') {
-      for (const pName of ride.passengers) {
-        if (!arrivedAt.includes(pName) &&
-          !ride.boardedPassengers.includes(pName) &&
-          !ride.droppedPassengers.includes(pName)) {
-          arrivedAt.push(pName);
-        }
-      }
-    }
-
-    const updateResult = await Ride.findOneAndUpdate(
-      {
-        _id: ride._id,
-        optimisticLock: ride.optimisticLock,
-        status: { $nin: ['started', 'completed', 'cancelled'] } // atomic guard
-      },
-      {
-        $set: {
-          status: 'started',
-          startedAt: new Date(),
-          requests: [],
-          declined,
-          arrivedAt,
-        },
-        $inc: { optimisticLock: 1 }
-      },
-      { new: true }
-    );
-
-    if (!updateResult) {
-      return res.status(409).json({
-        error: 'Ride already started or concurrent modification. Please retry.',
-        code: 'OPTIMISTIC_LOCK_CONFLICT'
-      });
-    }
-
-    // Emit decline events to pending requesters AFTER the DB write succeeds
-    if (ride.requests && ride.requests.length > 0) {
-      for (const requester of ride.requests) {
-        req.emitToUser(requester, 'ride_cancelled', { rideId: updateResult._id.toString(), ride: updateResult.toJSON() });
-        req.removeUserFromRide(requester, updateResult._id.toString());
-      }
-    }
-
-    const rideId = updateResult._id.toString();
-    const payload = { rideId, ride: decodeRiderDetailsForSocket(updateResult.toJSON()) };
-    req.emitRideEvent(rideId, 'ride_started', payload);
-    req.emitRidePublic(rideId, 'ride_started', payload);
-
-    // Notify all participants individually
-    const allParticipants = new Set([
-      updateResult.riderEmail,
-      ...(updateResult.passengers || []),
-      ...(updateResult.requests || [])
-    ]);
-    for (const p of allParticipants) {
-      req.emitToUser(p, 'ride_started', payload);
-    }
-
-    res.status(200).json(viewForReq(req, updateResult));
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
-
-// ── End ride — scoped emit ───────────────────────────────────────────────────
-exports.endRide = async (req, res) => {
-  try {
-    let ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: "Ride not found" });
-    if (req.user.email !== ride.riderEmail) return res.status(403).json({ error: 'Only the ride driver can perform this action.' });
-
-    if (ride.status !== 'started') {
-      return res.status(400).json({ error: "Cannot end a ride that has not started." });
-    }
-
-    const forceEnd = req.query.force === 'true';
-
-    if (ride.routePreference === 'nonstop' || ride.routePreference === 'shared_start') {
-      // Auto-dropoff all active passengers for nonstop and shared_start
-      const activeP = [...new Set([...ride.passengers, ...ride.boardedPassengers])];
-      for (const pName of activeP) {
-        if (!ride.droppedPassengers) ride.droppedPassengers = [];
-        if (!ride.droppedPassengers.includes(pName)) {
-          ride.droppedPassengers.push(pName);
-        }
-        const pd = getRiderDetail(ride, pName);
-        if (pd) {
-          if (!pd.boardedAt) pd.boardedAt = ride.startedAt || new Date();
-          pd.droppedAt = new Date();
-          const safeName = emailToKey(pName);
-          ride.riderDetails.set(safeName, pd);
-        }
-      }
-      ride.boardedPassengers = [];
-      ride.passengers = [];
-    } else {
-      // Flexible: allow force-end to auto-drop all remaining passengers
-      if (ride.boardedPassengers.length > 0 || ride.passengers.length > 0) {
-        if (!forceEnd) {
-          return res.status(400).json({ error: "Cannot end trip. Passengers are still active. Use force=true to auto-drop all." });
-        }
-        // Force end: auto-dropoff all remaining passengers
-        const activeP = [...new Set([...ride.passengers, ...ride.boardedPassengers])];
-        for (const pName of activeP) {
-          if (!ride.droppedPassengers) ride.droppedPassengers = [];
-          if (!ride.droppedPassengers.includes(pName)) {
-            ride.droppedPassengers.push(pName);
-          }
-          const pd = getRiderDetail(ride, pName);
-          if (pd) {
-            if (!pd.boardedAt) pd.boardedAt = ride.startedAt || new Date();
-            pd.droppedAt = new Date();
-            const safeName = emailToKey(pName);
-            ride.riderDetails.set(safeName, pd);
-          }
-        }
-        ride.boardedPassengers = [];
-        ride.passengers = [];
-      }
-    }
-
-    ride.status = 'completed';
-    ride.completedAt = new Date();
-    await ride.save();
-
-    const rideId = ride._id.toString();
-    const unpaid = (ride.droppedPassengers || []).filter(p => {
-      const detail = getRiderDetail(ride, p);
-      return detail && !detail.paid;
+    r.requests.push(me);
+    // Asking again after withdrawing: it is no longer a cancelled request.
+    r.cancelledRequests = r.cancelledRequests.filter((e) => e !== me);
+    r.riderDetails.set(emailToKey(me), {
+      pickupLat: pickup.lat, pickupLng: pickup.lng, destLat: drop.lat, destLng: drop.lng,
+      pickupLocation: cleanText(body.pickupLocation), destination: cleanText(body.destination),
+      fare: match.fare, distance: match.distanceKm, seats,
+      startIndex: match.startIndex, endIndex: match.endIndex,
+      paid: false, riderName: req.user.name, verificationStatus: req.user.verificationStatus,
     });
-    if (unpaid.length > 0) {
-      logger.warn(`Ride ${ride._id} ended with ${unpaid.length} unpaid passenger(s):`, unpaid);
+  });
+
+  req.joinUserToRide(me, ride._id.toString());
+  notifyRide(req, 'new_ride_request', ride);
+  res.status(200).json({ success: true });
+});
+
+// ── Accept a rider ───────────────────────────────────────────────────────────
+exports.acceptRider = handle('acceptRider', async (req, res) => {
+  const passenger = passengerParam(req);
+  let noLongerFit = [];
+
+  const ride = await mutateRide(req.params.id, async (r) => {
+    requireDriver(req, r);
+    if (r.passengers.includes(passenger)) throw new HttpError(400, 'Already accepted');
+    if (!['available', 'accepted', 'full'].includes(r.status)) throw new HttpError(400, `This ride is already ${r.status}.`);
+    if (!r.requests.includes(passenger)) throw new HttpError(400, 'Request not found');
+    if (isExpiredOffer(r)) throw new HttpError(400, 'This ride has expired.');
+
+    const detail = getRiderDetail(r, passenger);
+    if (!detail) throw new HttpError(400, 'Rider details not found');
+    const fits = (d) => seatsLeftBetween(r, d.startIndex, d.endIndex) >= d.seats;
+    if (!fits(detail)) throw new HttpError(400, 'Not enough capacity');
+    if (await findClashingRide(passenger, rideWindow(r), r._id)) {
+      throw new HttpError(409, 'This rider already joined another ride at this time.', 'RIDE_CLASH');
     }
 
-    const payload = {
-      rideId,
-      ride: decodeRiderDetailsForSocket(ride.toJSON()),
-      passengers: ride.droppedPassengers,
-      riderName: ride.riderName,
-      riderEmail: ride.riderEmail,
-      boardedPassengers: ride.boardedPassengers,
-      unpaidPassengers: unpaid
-    };
+    r.requests = r.requests.filter((e) => e !== passenger);
+    r.passengers.push(passenger);
 
-    req.emitRideEvent(rideId, 'ride_ended', payload);
-    req.emitRidePublic(rideId, 'ride_ended', payload);
+    // Decline requests that no longer fit now that these seats are taken.
+    noLongerFit = r.requests.filter((e) => {
+      const d = getRiderDetail(r, e);
+      return d && !fits(d);
+    });
+    r.requests = r.requests.filter((e) => !noLongerFit.includes(e));
+    r.declined.push(...noLongerFit);
+    refreshStatus(r);
+  });
 
-    // Notify all participants individually
-    const allParticipants = new Set([
-      ride.riderEmail,
-      ...(ride.passengers || []),
-      ...(ride.requests || []),
-      ...(ride.droppedPassengers || [])
-    ]);
-    for (const p of allParticipants) {
-      req.emitToUser(p, 'ride_ended', payload);
+  // They may have reconnected since asking, which drops room membership.
+  req.joinUserToRide(passenger, ride._id.toString());
+  notifyRemoved(req, noLongerFit, 'ride_cancelled', ride);
+  notifyRide(req, 'ride_accepted', ride);
+  notifyPublic(req, 'ride_updated', ride);
+  await withdrawClashingRequests(req, passenger, ride);
+  res.status(200).json(viewForReq(req, ride));
+});
+
+/** Once a rider has a seat, withdraw their requests for other rides at that time. */
+async function withdrawClashingRequests(req, email, acceptedRide) {
+  const window = rideWindow(acceptedRide);
+  const others = await Ride.find({ requests: email, _id: { $ne: acceptedRide._id } },
+    'status expiresAt departureTime startedAt totalDistance').lean();
+  for (const other of others.filter((o) => windowsOverlap(rideWindow(o), window))) {
+    try {
+      const updated = await mutateRide(other._id, (r) => withdrawRequest(r, email));
+      notifyRemoved(req, [email], 'ride_cancelled', updated);
+      notifyRide(req, 'ride_updated', updated);
+    } catch (err) {
+      if (!(err instanceof HttpError)) throw err; // someone else already dealt with it
     }
+  }
+}
 
-    res.status(200).json(viewForReq(req, ride));
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
+function withdrawRequest(ride, email) {
+  if (!ride.requests.includes(email)) throw new HttpError(400, 'User is not in the pending requests.');
+  ride.requests = ride.requests.filter((e) => e !== email);
+  // Kept so it shows in the rider's own history.
+  if (!ride.cancelledRequests.includes(email)) ride.cancelledRequests.push(email);
+}
 
-// ── Chat — scoped emit ──────────────────────────────────────────────────────
-exports.sendChatMessage = async (req, res) => {
-  try {
-    const { text, replyTo } = req.body;
-    const timestamp = new Date().toISOString();
-    if (!text || !text.trim()) {
-      return res.status(400).json({ error: "Text is required." });
+// ── Decline (driver) or withdraw (rider) a request ───────────────────────────
+exports.declineRider = handle('declineRider', async (req, res) => {
+  const passenger = passengerParam(req);
+  const ride = await mutateRide(req.params.id, (r) => {
+    const isDriver = req.user.email === r.riderEmail;
+    if (!isDriver && req.user.email !== passenger) {
+      throw new HttpError(403, 'Only the driver or the requester can perform this action.');
     }
+    if (r.passengers.includes(passenger)) throw new HttpError(400, 'This request was already accepted.');
+    if (r.declined.includes(passenger)) throw new HttpError(400, 'User has already been declined.');
+    if (!isDriver) return withdrawRequest(r, passenger);
+    if (!r.requests.includes(passenger)) throw new HttpError(400, 'User is not in the pending requests.');
+    r.requests = r.requests.filter((e) => e !== passenger);
+    r.declined.push(passenger);
+  });
+  notifyRemoved(req, [passenger], 'ride_cancelled', ride);
+  notifyRide(req, 'ride_updated', ride);
+  notifyPublic(req, 'ride_updated', ride);
+  res.status(200).json(viewForReq(req, ride));
+});
 
-    const User = require('../models/user');
-    const senderUser = await User.findOne({ email: req.user.email }, 'name').lean();
-    const sender = senderUser?.name || req.user.email.split('@')[0];
-    const senderEmail = req.user.email;
+// ── Kick passenger ───────────────────────────────────────────────────────────
+exports.kickPassenger = handle('kickPassenger', async (req, res) => {
+  const passenger = passengerParam(req);
+  const ride = await mutateRide(req.params.id, (r) => {
+    requireDriver(req, r);
+    if (r.riderEmail === passenger) throw new HttpError(400, 'Driver cannot kick themselves.');
+    if (!ACTIVE_STATUSES.includes(r.status)) throw new HttpError(400, `This ride is already ${r.status}.`);
+    if (r.kicked.includes(passenger)) throw new HttpError(400, 'User has already been kicked.');
+    if (!r.passengers.includes(passenger) && !r.requests.includes(passenger)) {
+      throw new HttpError(400, 'User is not a passenger or requester on this ride.');
+    }
+    for (const list of ['passengers', 'requests', 'boardedPassengers', 'arrivedAt']) {
+      r[list] = r[list].filter((e) => e !== passenger);
+    }
+    r.kicked.push(passenger);
+    updateRiderDetail(r, passenger, { kickedAt: new Date() });
+    refreshStatus(r);
+  });
+  const extra = { kickedUser: passenger };
+  notifyRemoved(req, [passenger], 'passenger_kicked', ride, extra);
+  notifyRide(req, 'passenger_kicked', ride, extra);
+  notifyPublic(req, 'ride_updated', ride);
+  res.status(200).json(viewForReq(req, ride));
+});
 
-    // Message length limit and HTML stripping
-    const trimmedText = sanitizeHtml(text.trim(), { allowedTags: [], allowedAttributes: {} });
-    if (trimmedText.length > CHAT_MAX_LENGTH) {
-      return res.status(400).json({ error: `Message too long. Max ${CHAT_MAX_LENGTH} characters.` });
-    }
-    if (!isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: 'Invalid ride ID.' });
-    }
-    const ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: "Ride not found" });
-    if (['completed', 'cancelled'].includes(ride.status)) {
-      return res.status(400).json({ error: `Cannot chat on a ${ride.status} ride.` });
-    }
-    // Participant check: sender must be the driver or a passenger/boardedPassenger
-    const normalizedEmail = (senderEmail || '').trim().toLowerCase();
-    const isDriver = ride.riderEmail === normalizedEmail;
-    const isPassenger = (ride.passengers || []).includes(normalizedEmail);
-    const isBoarded = (ride.boardedPassengers || []).includes(normalizedEmail);
-    if (!isDriver && !isPassenger && !isBoarded) {
-      return res.status(403).json({ error: 'Only ride participants can send messages.' });
-    }
-    ride.chatMessages.push({ sender: sender.trim(), senderEmail: normalizedEmail, text: trimmedText, timestamp, replyTo });
-    await ride.save();
-    const messagePayload = { rideId: req.params.id, sender: sender.trim(), senderEmail: normalizedEmail, text: trimmedText, timestamp, replyTo };
-    // Emit to the ride room (covers users with active room membership)
-    req.emitRideEvent(req.params.id, 'receive_message', messagePayload);
-    // ALSO emit directly to ALL participants via their personal socket rooms.
-    // This is critical for mobile data where users silently lose ride room
-    // membership due to NAT timeouts. Matches the pattern used by every
-    // other event (ride_started, passenger_boarded, etc.)
-    const allParticipants = new Set([
-      ride.riderEmail,
-      ...(ride.passengers || []),
-      ...(ride.boardedPassengers || []),
-    ]);
-    for (const p of allParticipants) {
-      req.emitToUser(p, 'receive_message', messagePayload);
-    }
-    res.status(200).json({ success: true, message: messagePayload });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-};
+// ── Driver arrived ───────────────────────────────────────────────────────────
+/** Nonstop and shared-start riders all board where the ride starts. */
+function markEveryoneArrived(ride) {
+  for (const email of ride.passengers) {
+    if (!ride.arrivedAt.includes(email) && !ride.boardedPassengers.includes(email)) ride.arrivedAt.push(email);
+  }
+}
 
+const seatsInCar = (ride) =>
+  ride.boardedPassengers.reduce((sum, email) => sum + (getRiderDetail(ride, email)?.seats || 1), 0);
 
-exports.getDriverStats = async (req, res) => {
-  try {
-    const driverEmail = req.user.email;
-    const lowerDriverEmail = driverEmail ? driverEmail.toLowerCase() : '';
-    const stats = await Ride.aggregate([
-      {
-        $match: {
-          $or: [{ riderEmail: driverEmail }, { riderEmail: lowerDriverEmail }],
-          status: 'completed'
-        }
-      },
-      {
-        $group: {
-          _id: null,
-          totalRides: { $sum: 1 },
-          totalDistanceKm: { $sum: '$totalDistance' },
-          totalDurationMs: {
-            $sum: {
-              $cond: [
-                { $and: [{ $gt: ['$startedAt', null] }, { $gt: ['$completedAt', null] }] },
-                { $subtract: ['$completedAt', '$startedAt'] },
-                0
-              ]
-            }
+exports.driverArrived = handle('driverArrived', async (req, res) => {
+  const passenger = passengerParam(req);
+  const ride = await mutateRide(req.params.id, (r) => {
+    requireDriver(req, r);
+    requireStarted(r);
+    if (r.routePreference !== 'flexible') return markEveryoneArrived(r);
+    if (r.droppedPassengers.includes(passenger)) throw new HttpError(400, 'Passenger has already been dropped off.');
+    if (!r.passengers.includes(passenger)) throw new HttpError(400, 'User is not an accepted passenger on this ride.');
+    if (r.boardedPassengers.includes(passenger)) throw new HttpError(400, 'Passenger is already boarded.');
+    if (r.arrivedAt.includes(passenger)) throw new HttpError(400, 'Already marked as arrived.');
+    if (seatsInCar(r) + (getRiderDetail(r, passenger)?.seats || 1) > r.totalSeats) {
+      throw new HttpError(400, 'Car capacity reached');
+    }
+    r.arrivedAt.push(passenger);
+  });
+  notifyRide(req, 'driver_arrived', ride, { riderName: passenger });
+  res.status(200).json(viewForReq(req, ride));
+});
+
+// ── Board passenger ──────────────────────────────────────────────────────────
+// The rider confirms they are in the car, or the driver does it for them.
+exports.boardPassenger = handle('boardPassenger', async (req, res) => {
+  const passenger = passengerParam(req);
+  const ride = await mutateRide(req.params.id, (r) => {
+    const isDriver = req.user.email === r.riderEmail;
+    if (!isDriver && req.user.email !== passenger) throw new HttpError(403, 'You can only board yourself.');
+    if (r.status !== 'started') throw new HttpError(400, 'The ride has not started yet.');
+    if (r.boardedPassengers.includes(passenger)) throw new HttpError(400, 'Passenger is already boarded.');
+    if (!r.passengers.includes(passenger)) throw new HttpError(400, 'Passenger must be accepted before boarding.');
+    if (!isDriver && !r.arrivedAt.includes(passenger)) throw new HttpError(400, 'Wait for the driver to arrive.');
+    if (seatsInCar(r) + (getRiderDetail(r, passenger)?.seats || 1) > r.totalSeats) {
+      throw new HttpError(400, 'Physical car is full!');
+    }
+    r.boardedPassengers.push(passenger);
+    r.arrivedAt = r.arrivedAt.filter((e) => e !== passenger);
+    updateRiderDetail(r, passenger, { boardedAt: new Date() });
+  });
+  notifyRide(req, 'passenger_boarded', ride, { riderName: passenger });
+  res.status(200).json(viewForReq(req, ride));
+});
+
+// ── Drop-off passenger ───────────────────────────────────────────────────────
+exports.dropOffPassenger = handle('dropOffPassenger', async (req, res) => {
+  const passenger = passengerParam(req);
+  const ride = await mutateRide(req.params.id, (r) => {
+    requireDriver(req, r);
+    requireStarted(r);
+    if (r.droppedPassengers.includes(passenger)) throw new HttpError(400, 'Passenger has already been dropped off.');
+    if (!r.boardedPassengers.includes(passenger)) throw new HttpError(400, 'Passenger is not currently boarded.');
+    r.boardedPassengers = r.boardedPassengers.filter((e) => e !== passenger);
+    r.passengers = r.passengers.filter((e) => e !== passenger);
+    r.droppedPassengers.push(passenger);
+    updateRiderDetail(r, passenger, { droppedAt: new Date() });
+  });
+  // `fare` is what this rider owes: the price per seat times the seats booked.
+  const detail = getRiderDetail(ride, passenger);
+  notifyRide(req, 'passenger_dropped', ride, {
+    riderName: passenger,
+    fare: (detail?.fare || 0) * (detail?.seats || 1),
+  });
+  req.removeUserFromRide(passenger, ride._id.toString());
+  res.status(200).json(viewForReq(req, ride));
+});
+
+// ── Passenger pays ───────────────────────────────────────────────────────────
+exports.passengerPays = handle('passengerPays', async (req, res) => {
+  const passenger = passengerParam(req);
+  if (req.user.email !== passenger) throw new HttpError(403, 'You can only mark yourself as paid.');
+  const ride = await mutateRide(req.params.id, (r) => {
+    const detail = getRiderDetail(r, passenger);
+    if (!detail || ![...r.boardedPassengers, ...r.droppedPassengers].includes(passenger)) {
+      throw new HttpError(400, 'Only passengers who took this ride can pay for it.');
+    }
+    if (detail.paid) throw new HttpError(400, 'Passenger has already paid.');
+    updateRiderDetail(r, passenger, { paid: true });
+    if (!r.paidPassengers.includes(passenger)) r.paidPassengers.push(passenger);
+  });
+  notifyRide(req, 'passenger_paid', ride, { riderName: passenger });
+  res.status(200).json(viewForReq(req, ride));
+});
+
+// ── Start ride ───────────────────────────────────────────────────────────────
+exports.startRide = handle('startRide', async (req, res) => {
+  let requesters = [];
+  const ride = await mutateRide(req.params.id, async (r) => {
+    requireDriver(req, r);
+    if (['started', 'completed', 'cancelled'].includes(r.status)) {
+      throw new HttpError(400, `Cannot start a ride that is already ${r.status}.`);
+    }
+    if (r.passengers.length === 0) throw new HttpError(400, 'Accept at least one passenger before starting.');
+    const departure = getDepartureTimeEpoch(r);
+    if (departure && departure - Date.now() > EARLIEST_START_MS) {
+      throw new HttpError(400, 'Too early. You can start up to 2 hours before departure.');
+    }
+    if (await Ride.exists({ riderEmail: r.riderEmail, status: 'started', _id: { $ne: r._id } })) {
+      throw new HttpError(409, 'Finish your current ride before starting another.');
+    }
+    requesters = declineAllRequests(r);
+    r.status = 'started';
+    r.startedAt = new Date();
+    if (r.routePreference !== 'flexible') markEveryoneArrived(r);
+  });
+  notifyRemoved(req, requesters, 'ride_cancelled', ride);
+  notifyRide(req, 'ride_started', ride);
+  notifyPublic(req, 'ride_started', ride);
+  res.status(200).json(viewForReq(req, ride));
+});
+
+// ── End ride ─────────────────────────────────────────────────────────────────
+exports.endRide = handle('endRide', async (req, res) => {
+  const force = req.query.force === 'true';
+  let noShows = [];
+  const ride = await mutateRide(req.params.id, (r) => {
+    requireDriver(req, r);
+    if (r.status !== 'started') throw new HttpError(400, 'Cannot end a ride that has not started.');
+    noShows = r.passengers.filter((e) => !r.boardedPassengers.includes(e));
+    if (!force) {
+      if (noShows.length > 0) throw new HttpError(400, 'Some passengers have not boarded. Remove them to end the trip.');
+      if (r.routePreference === 'flexible' && r.boardedPassengers.length > 0) {
+        throw new HttpError(400, 'Passengers are still in the car. Drop them off first.');
+      }
+    }
+    completeRide(r);
+  });
+
+  const unpaidPassengers = ride.droppedPassengers.filter((e) => getRiderDetail(ride, e)?.paid === false);
+  if (unpaidPassengers.length > 0) logger.info(`Ride ${ride._id} ended with ${unpaidPassengers.length} unpaid passenger(s).`);
+
+  for (const email of noShows) notifyRemoved(req, [email], 'passenger_kicked', ride, { kickedUser: email });
+  notifyRide(req, 'ride_ended', ride);
+  notifyPublic(req, 'ride_ended', ride);
+  res.status(200).json(viewForReq(req, ride));
+});
+
+// ── Chat ─────────────────────────────────────────────────────────────────────
+/** The apps show messages as plain text. Tags are removed anyway; characters such as & and < stay readable. */
+function cleanMessage(value, maxLength) {
+  if (typeof value !== 'string') return '';
+  let text = value;
+  let previous;
+  do {
+    previous = text;
+    text = text.replace(/<\/?[a-z][^<>]*>/gi, '');
+  } while (text !== previous); // removing one tag can reveal another
+  return text.trim().slice(0, maxLength);
+}
+
+exports.sendChatMessage = handle('sendChatMessage', async (req, res) => {
+  const me = req.user.email;
+  const text = cleanMessage(req.body.text, CHAT_MAX_LENGTH + 1);
+  if (!text) throw new HttpError(400, 'Text is required.');
+  if (text.length > CHAT_MAX_LENGTH) throw new HttpError(400, `Message too long. Max ${CHAT_MAX_LENGTH} characters.`);
+
+  const ride = await Ride.findById(req.params.id, 'riderEmail passengers boardedPassengers status').lean();
+  if (!ride) throw new HttpError(404, 'Ride not found');
+  if (['completed', 'cancelled'].includes(ride.status)) throw new HttpError(400, `Cannot chat on a ${ride.status} ride.`);
+  const participants = [ride.riderEmail, ...(ride.passengers || []), ...(ride.boardedPassengers || [])];
+  if (!participants.includes(me)) throw new HttpError(403, 'Only ride participants can send messages.');
+
+  const quoted = cleanMessage(req.body.replyTo?.text, 300);
+  const message = {
+    sender: req.user.name,
+    senderEmail: me,
+    text,
+    timestamp: new Date().toISOString(),
+    ...(quoted && { replyTo: { sender: cleanMessage(req.body.replyTo.sender, 200), text: quoted } }),
+  };
+  // One atomic push, so messages sent at the same moment can't overwrite each
+  // other. Old messages roll off instead of blocking the chat at the limit.
+  await Ride.updateOne(
+    { _id: ride._id },
+    { $push: { chatMessages: { $each: [message], $slice: -MAX_CHAT_MESSAGES } } },
+  );
+
+  const payload = { rideId: req.params.id, ...message };
+  for (const email of new Set(participants)) req.emitToUser(email, 'receive_message', payload);
+  res.status(200).json({ success: true, message: payload });
+});
+
+// ── Driver stats ─────────────────────────────────────────────────────────────
+exports.getDriverStats = handle('getDriverStats', async (req, res) => {
+  const [stats] = await Ride.aggregate([
+    { $match: { riderEmail: req.user.email, status: 'completed' } },
+    {
+      $group: {
+        _id: null,
+        totalRides: { $sum: 1 },
+        totalDistanceKm: { $sum: '$totalDistance' },
+        totalDurationMs: {
+          $sum: {
+            $cond: [
+              { $and: [{ $gt: ['$startedAt', null] }, { $gt: ['$completedAt', null] }] },
+              { $subtract: ['$completedAt', '$startedAt'] },
+              0
+            ]
           }
         }
       }
-    ]);
-    const result = stats[0] || { totalRides: 0, totalDistanceKm: 0, totalDurationMs: 0 };
-    res.json({
-      totalRides: result.totalRides,
-      totalDistanceKm: Math.round(result.totalDistanceKm),
-      totalOnlineTimeMins: Math.floor(result.totalDurationMs / 60000),
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-};
-
-// Wrap all controllers with asyncHandler
-Object.keys(exports).forEach(key => {
-  if (typeof exports[key] === 'function') {
-    const original = exports[key];
-    exports[key] = asyncHandler(original);
-    Object.defineProperty(exports[key], 'name', { value: original.name });
-  }
+    }
+  ]);
+  res.json({
+    totalRides: stats?.totalRides || 0,
+    totalDistanceKm: Math.round(stats?.totalDistanceKm || 0),
+    totalOnlineTimeMins: Math.floor((stats?.totalDurationMs || 0) / 60000),
+  });
 });

@@ -1,11 +1,10 @@
-import 'package:provider/provider.dart';
 import 'package:flutter/foundation.dart';
-import '../core/user_provider.dart';
-import '../core/rides_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../core/socket_service.dart';
+import '../core/utils.dart';
+import '../utils/snackbar_util.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter_map/flutter_map.dart';
@@ -81,6 +80,8 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   bool _liveTrackingActive = false;
   /// True once we have a real GPS fix (never share a fallback position).
   bool _hasRealFix = false;
+  /// The map follows the car until the user moves it themselves.
+  bool _isFollowing = true;
 
   LatLng? get _mapCenter => driverPosition ?? myPosition;
 
@@ -106,7 +107,20 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     // driver has started the ride.
 
     // Register reconnect callback so ride status refreshes when socket reconnects on mobile
-    SocketService().addReconnectCallback(syncRideStatus);
+    SocketService().addReconnectCallback(_onReconnect);
+  }
+
+  /// Catch up on whatever happened while the connection was down.
+  void _onReconnect() {
+    syncRideStatus();
+    if (!isStarted) return;
+    _requestLivePositions();
+    widget.isDriver ? _shareDriverLocation() : _sharePassengerLocation();
+  }
+
+  void _requestLivePositions() {
+    final event = widget.isDriver ? 'request_passenger_location' : 'request_driver_location';
+    SocketService().socket.emit(event, {'rideId': widget.rideId});
   }
 
   /// Called whenever we learn the ride has started. This is the only place
@@ -122,11 +136,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
         if (mounted && _mapCenter == null) setState(() => _locationTimedOut = true);
       });
       _initLocationTracking();
-      if (widget.isDriver) {
-        SocketService().socket.emit('request_passenger_location', {'rideId': widget.rideId});
-      } else {
-        SocketService().socket.emit('request_driver_location', {'rideId': widget.rideId});
-      }
+      _requestLivePositions();
     });
   }
 
@@ -141,51 +151,52 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   }
 
   Future<void> _initLocationTracking() async {
-    void applyFallback() {
-      if (mounted) {
-        setState(() {
-          if (widget.isDriver) {
-            driverPosition = const LatLng(12.9716, 77.5946);
-            Future.delayed(const Duration(milliseconds: 100), () { try { mapController.move(driverPosition!, 15.0); } catch (_) {} });
-          }
-          // Passengers: no fallback dot; the map centres on the driver instead.
-        });
-      }
-    }
-
-    final position = await LocationService.getCurrentPosition();
-    if (position == null) {
-      applyFallback();
+    bool allowed = false;
+    try {
+      allowed = await LocationService.ensurePermission();
+    } catch (e) { debugPrint("GPS Error: $e"); }
+    if (!mounted) return;
+    if (!allowed) {
+      _useFallbackPosition();
       return;
     }
 
-    if (!mounted) return;
-    _hasRealFix = true;
     positionStreamSubscription?.cancel();
-    try {
-      if (widget.isDriver) {
-        setState(() => driverPosition = LatLng(position.latitude, position.longitude));
-        Future.delayed(const Duration(milliseconds: 150), () { _fetchRoute(); _fitBounds(); });
-        _shareDriverLocation();
-        positionStreamSubscription = LocationService.getPositionStream(distanceFilter: 10).listen((Position p) {
-          if (!mounted) return;
-          setState(() => driverPosition = LatLng(p.latitude, p.longitude));
-          _fitBounds();
-          _shareDriverLocation();
-        });
-      } else {
-        // Passengers share their position with the driver only (the server
-        // enforces this) and only until they are picked up.
-        setState(() => myPosition = LatLng(position.latitude, position.longitude));
-        Future.delayed(const Duration(milliseconds: 150), _fitBounds);
-        _sharePassengerLocation();
-        positionStreamSubscription = LocationService.getPositionStream(distanceFilter: 10).listen((Position p) {
-          if (!mounted) return;
-          setState(() => myPosition = LatLng(p.latitude, p.longitude));
-          _sharePassengerLocation();
-        });
-      }
-    } catch (e) { debugPrint("GPS Error: $e"); applyFallback(); }
+    // Passengers share their position with the driver only (the server
+    // enforces this) and only until they are picked up.
+    final stream = widget.isDriver ? LocationService.getDriverPositionStream() : LocationService.getPositionStream(distanceFilter: 10);
+    positionStreamSubscription = stream.listen(_onPosition, onError: (e) => debugPrint("GPS Error: $e"));
+
+    // The stream can wait for the phone to move, so also ask for a fix now.
+    final position = await LocationService.getCurrentPosition();
+    if (!mounted || _hasRealFix) return;
+    if (position != null) {
+      _onPosition(position);
+    } else {
+      _useFallbackPosition();
+    }
+  }
+
+  /// Without GPS the driver still gets a map. This position is never shared.
+  /// Passengers get no fallback dot; their map centres on the driver instead.
+  void _useFallbackPosition() {
+    if (!widget.isDriver) return;
+    setState(() => driverPosition = const LatLng(12.9716, 77.5946));
+    Future.delayed(const Duration(milliseconds: 100), () { try { mapController.move(driverPosition!, 15.0); } catch (_) {} });
+  }
+
+  void _onPosition(Position p) {
+    if (!mounted) return;
+    final isFirstFix = !_hasRealFix;
+    _hasRealFix = true;
+    final here = LatLng(p.latitude, p.longitude);
+    setState(() => widget.isDriver ? driverPosition = here : myPosition = here);
+    if (isFirstFix) {
+      Future.delayed(const Duration(milliseconds: 150), () { _fetchRoute(); _fitBounds(); });
+    } else if (widget.isDriver) {
+      _followCar();
+    }
+    widget.isDriver ? _shareDriverLocation() : _sharePassengerLocation();
   }
 
   /// Stops still ahead of the car, in driving order.
@@ -258,6 +269,10 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     } catch (e) { debugPrint("OSRM Error: $e"); }
   }
 
+  void _followCar() {
+    if (_isFollowing) _fitBounds();
+  }
+
   void _fitBounds() {
     final center = _mapCenter;
     if (center == null) return;
@@ -296,17 +311,18 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   }
 
   Future<void> syncRideStatus() async {
-    if (mounted) {
-      Provider.of<UserProvider>(context, listen: false).fetchProfile();
-      Provider.of<RidesProvider>(context, listen: false).fetchRides();
-    }
     if (_syncInProgress) return;
     _syncInProgress = true;
     try {
       if (widget.rideId.isEmpty) return;
       final data = await RideService.getRideById(widget.rideId);
       if (!mounted) return;
-      
+
+      if (data['status'] == 'cancelled') {
+        _leaveCancelledRide();
+        return;
+      }
+
       if (!widget.isDriver &&
           !(data['passengers'] ?? []).contains(myEmailLower) &&
           !(data['boardedPassengers'] ?? []).contains(myEmailLower) &&
@@ -336,11 +352,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
           return;
         }
 
-        int fare = 0;
-        if (details != null && details[myEmailLower] != null) {
-          fare = (details[myEmailLower]['fare'] as num?)?.toInt() ?? 0;
-        }
-        _triggerPaymentScreen(fare);
+        _triggerPaymentScreen(totalFareOf(details?[myEmailLower]));
         return;
       }
       setState(() {
@@ -369,11 +381,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
               return;
             }
 
-            int fare = 0;
-            if (details != null && details[myEmailLower] != null) {
-              fare = (details[myEmailLower]['fare'] as num?)?.toInt() ?? 0;
-            }
-            _triggerPaymentScreen(fare);
+            _triggerPaymentScreen(totalFareOf(details?[myEmailLower]));
           }
           return;
         }
@@ -489,7 +497,8 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
         passengerLivePositions.remove(map['riderName']?.toString());
         Future.delayed(const Duration(milliseconds: 100), _fetchRoute);
         if (!widget.isDriver && map['riderName'] == myEmailLower) {
-          _triggerPaymentScreen(map['fare'] ?? 0);
+          final details = map['ride'] is Map ? map['ride']['riderDetails'] : null;
+          _triggerPaymentScreen(totalFareOf(details?[myEmailLower], fallback: (map['fare'] as num?)?.toInt() ?? 0));
         } else if (map['ride'] != null) {
           setState(() {
             rideData = SocketService.deepConvertMap(map['ride']);
@@ -562,9 +571,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
             _fitBounds();
           });
         } else {
-          try {
-            _fitBounds();
-          } catch (_) {}
+          _followCar();
         }
       }
     });
@@ -606,14 +613,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
               }
             }
 
-            int fare = 0;
-            if (rideMap != null) {
-              final details = rideMap['riderDetails'];
-              if (details != null && details[myEmailLower] != null) {
-                fare = (details[myEmailLower]['fare'] as num?)?.toInt() ?? 0;
-              }
-            }
-            _triggerPaymentScreen(fare);
+            _triggerPaymentScreen(totalFareOf(rideMap?['riderDetails']?[myEmailLower]));
           }
         }
       }
@@ -621,22 +621,33 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     _on('ride_cancelled', (data) {
       if (data == null) return;
       final map = SocketService.deepConvertMap(data);
-      if (mounted && map['rideId'].toString() == widget.rideId && !_isNavigatingToCompletion) {
-        Navigator.popUntil(context, (route) => route.isFirst);
-        ScaffoldMessenger.of(context)..clearSnackBars()..showSnackBar(const SnackBar(content: Text("Ride cancelled"), backgroundColor: Colors.red));
-      }
+      if (map['rideId'].toString() == widget.rideId) _leaveCancelledRide();
     });
 
     // NOW join the ride room after all listeners are attached
     socketService.joinRide(widget.rideId);
   }
 
+  void _leaveCancelledRide() {
+    if (!mounted || _isNavigatingToCompletion) return;
+    _isNavigatingToCompletion = true;
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.popUntil(context, (route) => route.isFirst);
+    messenger..clearSnackBars()..showSnackBar(const SnackBar(content: Text("Ride cancelled"), backgroundColor: Colors.red));
+  }
+
+  /// The home screen reacts to the same events and may already have opened the
+  /// final screen on top of this one. If not, open it, also when this ride was
+  /// finished before: that is how someone gets back to an unpaid ride.
+  bool get _finalScreenIsOpen =>
+      navigatedRides.contains(widget.rideId) && ModalRoute.of(context)?.isCurrent != true;
+
   // Driver-only green completion screen
   void _triggerCompletionScreen() {
     if (_isNavigatingToCompletion || !mounted) {
       return;
     }
-    if (navigatedRides.contains(widget.rideId)) return;
+    if (_finalScreenIsOpen) return;
     navigatedRides.add(widget.rideId);
     _isNavigatingToCompletion = true;
     // Delay to ensure dialog is fully closed and context is stable
@@ -654,7 +665,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   // Rider payment screen after drop-off
   void _triggerPaymentScreen(int fareAmount) {
     if (_isNavigatingToCompletion || !mounted) return;
-    if (navigatedRides.contains(widget.rideId)) return;
+    if (_finalScreenIsOpen) return;
     navigatedRides.add(widget.rideId);
     _isNavigatingToCompletion = true;
     Future.delayed(const Duration(milliseconds: 100), () {
@@ -667,11 +678,21 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   }
 
   void _kickSelfOut() {
-
+    // Syncing again must not stack dialogs, and home may already show one.
+    if (_isNavigatingToCompletion || _finalScreenIsOpen) return;
+    _isNavigatingToCompletion = true;
+    navigatedRides.add(widget.rideId);
     showDialog(context: context, barrierDismissible: false, builder: (_) => AlertDialog(
       title: const Text("Removed from Ride"), content: const Text("The driver has removed you from this ride."),
       actions: [TextButton(onPressed: () { Navigator.pop(context); Navigator.popUntil(context, (route) => route.isFirst); }, child: const Text("OK", style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)))],
     ));
+  }
+
+  /// Say why an action failed and undo the optimistic change on screen.
+  void _showActionError(Object error) {
+    debugPrint(error.toString());
+    if (mounted) SnackbarUtil.show(context, error.toString(), backgroundColor: Colors.red);
+    syncRideStatus();
   }
 
   Future<void> driverArriveForPassenger(String name) async {
@@ -687,7 +708,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     });
     try {
       await RideService.markDriverArrived(widget.rideId, name);
-    } catch (e) { debugPrint(e.toString()); syncRideStatus(); } finally {
+    } catch (e) { _showActionError(e); } finally {
       if (mounted) setState(() => _processingActionId = null);
     }
   }
@@ -699,15 +720,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
       await RideService.boardPassenger(widget.rideId, myEmailLower);
       // Success — socket event 'passenger_boarded' will update UI
     } catch (e) {
-      debugPrint(e.toString());
-      if (mounted) {
-        String msg = e.toString().replaceAll('Exception: ', '');
-        ScaffoldMessenger.of(context).clearSnackBars();
-        ScaffoldMessenger.of(context)..clearSnackBars()..showSnackBar(
-          SnackBar(content: Text(msg), backgroundColor: Colors.red),
-        );
-      }
-      syncRideStatus();
+      _showActionError(e);
     } finally {
       if (mounted) setState(() => _processingActionId = null);
     }
@@ -744,14 +757,14 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     // Optimistic UI update
     setState(() {
       if (rideData != null) {
-        rideData!['passengers'] = (rideData!['passengers'] as List).where((p) => p != name).toList();
-        rideData!['boardedPassengers'] = (rideData!['boardedPassengers'] as List).where((p) => p != name).toList();
-        rideData!['arrivedAt'] = (rideData!['arrivedAt'] as List).where((p) => p != name).toList();
+        for (final key in ['passengers', 'boardedPassengers', 'arrivedAt']) {
+          rideData![key] = (rideData![key] as List? ?? []).where((p) => p != name).toList();
+        }
       }
     });
     try { 
       await RideService.kickPassenger(widget.rideId, name);
-    } catch (e) { debugPrint(e.toString()); syncRideStatus(); } finally {
+    } catch (e) { _showActionError(e); } finally {
       if (mounted) setState(() => _processingActionId = null);
     }
   }
@@ -768,14 +781,14 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
         rideData!['droppedPassengers'] = dropped;
       }
     });
-    try { await RideService.dropOffPassenger(widget.rideId, name); } catch (e) { debugPrint(e.toString()); syncRideStatus(); } finally {
+    try { await RideService.dropOffPassenger(widget.rideId, name); } catch (e) { _showActionError(e); } finally {
       if (mounted) setState(() => _processingActionId = null);
     }
   }
 
   Future<void> dropOffPassenger(String passengerEmail) async {
     String displayName = rideData?['riderDetails']?[passengerEmail]?['riderName'] ?? passengerEmail;
-    int fare = rideData?['riderDetails']?[passengerEmail]?['fare'] ?? 0;
+    final int fare = totalFareOf(rideData?['riderDetails']?[passengerEmail]);
     showDialog(context: context, builder: (_) => AlertDialog(
       title: Text("Drop-off $displayName"), content: Text("Collect ₹$fare from $displayName."),
       actions: [TextButton(onPressed: () { Navigator.pop(context); _executeDropOff(passengerEmail); }, child: const Text("Confirm Drop-off", style: TextStyle(color: Colors.green)))],
@@ -783,7 +796,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   }
 
   Future<void> endRide() async {
-    if (widget.rideId.isEmpty) return;
+    if (widget.rideId.isEmpty || _processingActionId != null) return;
     List activePassengers = ((rideData?['passengers'] ?? []) as List).where((p) => !(rideData?['droppedPassengers'] ?? []).contains(p)).toList();
     List boardedPassengers = rideData?['boardedPassengers'] ?? [];
     bool canEnd = false;
@@ -808,7 +821,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
       for (var p in boardedPassengers) {
         String pEmail = p.toString();
         String displayName = rideData?['riderDetails']?[pEmail]?['riderName'] ?? pEmail;
-        int fare = (rideData?['riderDetails']?[pEmail]?['fare'] as num?)?.toInt() ?? 0;
+        final int fare = totalFareOf(rideData?['riderDetails']?[pEmail]);
         totalFare += fare;
         details.add("$displayName: ₹$fare");
       }
@@ -841,7 +854,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
         _triggerCompletionScreen();
       }
     } catch (e) {
-      syncRideStatus();
+      _showActionError(e);
     } finally {
       if (mounted) setState(() => _processingActionId = null);
     }
@@ -859,11 +872,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
         });
       }
     } catch (e) {
-      debugPrint(e.toString());
-      if (mounted) {
-        ScaffoldMessenger.of(context)..clearSnackBars()..showSnackBar(const SnackBar(content: Text("Couldn't start the ride. Please try again."), backgroundColor: Colors.red));
-      }
-      syncRideStatus();
+      _showActionError(e);
     } finally {
       if (mounted) setState(() => _processingActionId = null);
     }
@@ -960,7 +969,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     _routeTimer?.cancel();
     _backgroundSyncTimer?.cancel();
     positionStreamSubscription?.cancel();
-    SocketService().removeReconnectCallback(syncRideStatus);
+    SocketService().removeReconnectCallback(_onReconnect);
     _removeAllListeners();
     SocketService().leaveRide(widget.rideId);
     super.dispose();
@@ -1105,7 +1114,10 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                     initialCenter: center,
                     initialZoom: 15.0,
                     onMapReady: () => _updateWeatherArea(mapController.camera),
-                    onPositionChanged: (camera, _) => _updateWeatherArea(camera),
+                    onPositionChanged: (camera, hasGesture) {
+                      if (hasGesture) _isFollowing = false;
+                      _updateWeatherArea(camera);
+                    },
                   ),
                   children: [
                     const ThemedMapTileLayer(),
@@ -1159,7 +1171,10 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
               const SizedBox(width: 12),
               Column(mainAxisSize: MainAxisSize.min, children: [
                 GestureDetector(
-                  onTap: _fitBounds,
+                  onTap: () {
+                    _isFollowing = true;
+                    _fitBounds();
+                  },
                   child: Container(
                     width: 40, height: 40,
                     decoration: BoxDecoration(color: mapButtonBg, shape: BoxShape.circle, border: mapButtonBorder, boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))]),

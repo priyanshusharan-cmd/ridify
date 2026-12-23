@@ -2,7 +2,13 @@ const logger = require('../utils/logger');
 const bcrypt = require('bcrypt');
 const User = require('../models/user');
 const Ride = require('../models/ride');
-const { isValidEmail, isValidObjectId, MAX_FIELD_LENGTH } = require('../utils/validators');
+const { isValidEmail, isValidObjectId, cleanText, parseAge, MAX_FIELD_LENGTH } = require('../utils/validators');
+const { HttpError } = require('../utils/httpError');
+const { mutateRide } = require('../utils/rideStore');
+const { notifyRide, notifyPublic, notifyRemoved } = require('../utils/rideEvents');
+const { declineAllRequests } = require('../utils/rideHelpers');
+const { revokeAllSessions } = require('../utils/session');
+const { removeUserFromAllRides, updateUserInRides } = require('../utils/accountCleanup');
 
 const BCRYPT_ROUNDS = parseInt(process.env.BCRYPT_ROUNDS) || 12;
 
@@ -31,7 +37,7 @@ const listUsers = async (req, res) => {
       };
     }
     
-    if (req.query.verificationStatus) {
+    if (['none', 'pending', 'verified'].includes(req.query.verificationStatus)) {
       query.verificationStatus = req.query.verificationStatus;
     }
 
@@ -67,7 +73,8 @@ const getUserById = async (req, res) => {
     const email = user.email;
     const [ridesAsDriver, ridesAsPassenger] = await Promise.all([
       Ride.countDocuments({ riderEmail: email }),
-      Ride.countDocuments({ passengers: email }),
+      // Passengers move to droppedPassengers once they arrive.
+      Ride.countDocuments({ $or: [{ passengers: email }, { droppedPassengers: email }] }),
     ]);
 
     res.json({ user, stats: { ridesAsDriver, ridesAsPassenger } });
@@ -86,10 +93,10 @@ const createUser = async (req, res) => {
       return res.status(400).json({ error: 'Name, email, and password are required.' });
     }
 
-    name = String(name).trim();
+    name = cleanText(String(name));
     email = String(email).trim().toLowerCase();
     password = String(password);
-    age = age ? String(age).trim() : undefined;
+    age = age ? parseAge(age) : undefined;
 
     // Field length limits
     if (name.length > MAX_FIELD_LENGTH || email.length > MAX_FIELD_LENGTH || password.length > 200) {
@@ -101,7 +108,7 @@ const createUser = async (req, res) => {
     if (password.length < 8) {
       return res.status(400).json({ error: 'Password must be at least 8 characters.' });
     }
-    if (age && age.length > 3) {
+    if (age === null) {
       return res.status(400).json({ error: 'Invalid age.' });
     }
     if (!isValidEmail(email)) {
@@ -114,7 +121,7 @@ const createUser = async (req, res) => {
     }
 
     const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    const user = await User.create({ name, age, email, password: hashedPassword });
+    const user = await User.create({ name, age, email, password: hashedPassword, isVerified: true });
 
     // Return user without sensitive fields
     res.status(201).json({
@@ -138,18 +145,19 @@ const updateUser = async (req, res) => {
     const updateFields = {};
 
     if (name !== undefined) {
-      const trimmed = String(name).trim();
-      if (trimmed.length === 0 || trimmed.length > MAX_FIELD_LENGTH) {
+      const trimmed = cleanText(String(name));
+      if (trimmed.length === 0) {
         return res.status(400).json({ error: 'Invalid name.' });
       }
       updateFields.name = trimmed;
     }
     if (age !== undefined) {
-      const trimmed = String(age).trim();
-      if (trimmed.length > 3) {
+      // The admin panel sends an empty age for people who never gave one.
+      const parsed = String(age).trim() === '' ? '' : parseAge(age);
+      if (parsed === null) {
         return res.status(400).json({ error: 'Invalid age.' });
       }
-      updateFields.age = trimmed;
+      updateFields.age = parsed;
     }
     if (email !== undefined) {
       return res.status(400).json({ error: 'Email cannot be updated due to database cascade complexities.' });
@@ -162,73 +170,11 @@ const updateUser = async (req, res) => {
     const user = await User.findByIdAndUpdate(
       req.params.id,
       { $set: updateFields },
-      { new: true, projection: { password: 0, refreshTokens: 0 } }
+      { returnDocument: 'after' }
     );
     if (!user) return res.status(404).json({ error: 'User not found.' });
 
-    // --- Cascade Name/Age to Rides ---
-    if (updateFields.name || updateFields.age) {
-      const Ride = require('../models/ride');
-      const { emailToKey } = require('../utils/emailKey');
-      const email = user.email;
-      const emailKey = emailToKey(email);
-      
-      const rides = await Ride.find({
-        $or: [
-          { riderEmail: email },
-          { passengers: email },
-          { requests: email },
-          { droppedPassengers: email },
-          { declined: email },
-          { kicked: email },
-          { arrivedAt: email },
-          { boardedPassengers: email }
-        ]
-      });
-
-      for (const ride of rides) {
-        let changed = false;
-        
-        // Update driver name
-        if (ride.riderEmail === email && updateFields.name) {
-          ride.riderName = updateFields.name;
-          changed = true;
-        }
-
-        // Update passenger details
-        let details = ride.riderDetails.get(emailKey);
-        if (details) {
-          if (updateFields.name) details.riderName = updateFields.name;
-          ride.riderDetails.set(emailKey, details);
-          changed = true;
-        }
-        
-        // Fallback for legacy keys just in case
-        let legacyKey = email.replaceAll('.', '_dot_');
-        let detailsLegacy = ride.riderDetails.get(legacyKey);
-        if (detailsLegacy) {
-          if (updateFields.name) detailsLegacy.riderName = updateFields.name;
-          ride.riderDetails.set(legacyKey, detailsLegacy);
-          changed = true;
-        }
-
-        // Update chat messages
-        if (updateFields.name) {
-          for (const msg of ride.chatMessages) {
-            if (msg.senderEmail === email) {
-              msg.sender = updateFields.name;
-              changed = true;
-            }
-          }
-        }
-        
-        if (changed) {
-          ride.markModified('riderDetails');
-          ride.markModified('chatMessages');
-          await ride.save();
-        }
-      }
-    }
+    if (updateFields.name) await updateUserInRides(user.email, { name: user.name });
 
     res.json({ user, message: 'User updated successfully.' });
   } catch (err) {
@@ -244,46 +190,12 @@ const deleteUserById = async (req, res) => {
       return res.status(400).json({ error: 'Invalid user ID format.' });
     }
 
+    if (req.params.id === String(req.user.id)) {
+      return res.status(400).json({ error: 'Delete your own account from your profile.' });
+    }
     const user = await User.findByIdAndDelete(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found.' });
-
-    const email = user.email;
-
-    // Cancel any active rides this user was driving
-    const activeDriverRides = await Ride.find({
-      riderEmail: email,
-      status: { $in: ['available', 'accepted', 'full', 'started'] }
-    });
-    for (const ride of activeDriverRides) {
-      ride.status = 'cancelled';
-      const allParticipants = new Set([
-        ...(ride.passengers || []),
-        ...(ride.requests || []),
-        ...(ride.boardedPassengers || [])
-      ]);
-      await ride.save();
-      if (req.io) {
-        req.emitRideEvent(ride._id.toString(), 'ride_cancelled', {
-          rideId: ride._id.toString(), ride: ride.toJSON(), adminCancelled: true
-        });
-        req.emitRidePublic(ride._id.toString(), 'ride_cancelled', {
-          rideId: ride._id.toString(), ride: ride.toJSON(), adminCancelled: true
-        });
-      }
-      for (const p of allParticipants) {
-        if (req.emitToUser) req.emitToUser(p, 'ride_cancelled', {
-          rideId: ride._id.toString(),
-          ride: ride.toJSON(),
-          reason: 'driver_account_deleted'
-        });
-      }
-    }
-
-    // Remove this user from pending requests in other rides
-    await Ride.updateMany(
-      { requests: email },
-      { $pull: { requests: email } }
-    );
+    await removeUserFromAllRides(req, user.email);
 
     res.json({ message: `User ${user.email} deleted successfully.` });
   } catch (err) {
@@ -310,12 +222,13 @@ const bulkDeleteUsers = async (req, res) => {
     }
 
     // Prevent admin from deleting themselves
-    const adminUser = await User.findOne({ email: req.user.email });
-    if (adminUser && validIds.includes(adminUser._id.toString())) {
+    if (validIds.includes(String(req.user.id))) {
       return res.status(400).json({ error: 'Cannot delete your own admin account via bulk delete.' });
     }
 
+    const leaving = await User.find({ _id: { $in: validIds } }, 'email').lean();
     const result = await User.deleteMany({ _id: { $in: validIds } });
+    for (const { email } of leaving) await removeUserFromAllRides(req, email);
     res.json({ message: `${result.deletedCount} user(s) deleted.`, deletedCount: result.deletedCount });
   } catch (err) {
     logger.error('Admin bulkDeleteUsers error:', err.message);
@@ -333,7 +246,7 @@ const listRides = async (req, res) => {
     const driverEmail = req.query.driverEmail ? String(req.query.driverEmail).trim().toLowerCase() : null;
 
     const query = {};
-    if (status && ['available', 'accepted', 'full', 'started', 'completed', 'cancelled'].includes(status)) {
+    if (typeof status === 'string' && ['available', 'accepted', 'full', 'started', 'completed', 'cancelled'].includes(status)) {
       query.status = status;
     }
     if (driverEmail) {
@@ -405,10 +318,11 @@ const deleteRide = async (req, res) => {
     const ride = await Ride.findByIdAndDelete(req.params.id);
     if (!ride) return res.status(404).json({ error: 'Ride not found.' });
 
-    // Notify connected users
-    if (req.io) {
-      req.emitRideEvent(req.params.id, 'ride_cancelled', { rideId: req.params.id, adminDeleted: true });
-      req.emitRidePublic(req.params.id, 'ride_cancelled', { rideId: req.params.id, adminDeleted: true });
+    if (['available', 'accepted', 'full', 'started'].includes(ride.status)) {
+      ride.status = 'cancelled'; // never saved again; tells the apps it is gone
+      const riders = [...new Set([ride.riderEmail, ...ride.passengers, ...ride.boardedPassengers, ...ride.requests])];
+      notifyRemoved(req, riders, 'ride_cancelled', ride, { adminDeleted: true });
+      notifyPublic(req, 'ride_cancelled', ride);
     }
 
     res.json({ message: 'Ride deleted successfully.' });
@@ -425,7 +339,7 @@ const wipeAllRides = async (req, res) => {
     if (!adminEmail) return res.status(401).json({ error: 'Unauthorized.' });
 
     await Ride.deleteMany({});
-    logger.info(`[WipeAllRides] Admin ${adminEmail} wiped all rides.`);
+    logger.warn(`[WipeAllRides] Admin ${adminEmail} wiped all rides.`);
 
     if (req.io) {
       req.io.emit('all_rides_wiped', { success: true });
@@ -444,36 +358,19 @@ const forceCancelRide = async (req, res) => {
     if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({ error: 'Invalid ride ID format.' });
     }
-    const ride = await Ride.findById(req.params.id);
-    if (!ride) return res.status(404).json({ error: 'Ride not found.' });
-
-    if (['completed', 'cancelled'].includes(ride.status)) {
-      return res.status(400).json({ error: `Ride is already ${ride.status}.` });
-    }
-
-    // Auto-decline all pending requests
-    if (ride.requests && ride.requests.length > 0) {
-      for (const requester of ride.requests) {
-        if (!ride.declined.includes(requester)) {
-          ride.declined.push(requester);
-        }
-        if (req.emitToUser) {
-          req.emitToUser(requester, 'ride_cancelled', { rideId: req.params.id, ride: ride.toJSON() });
-        }
-      }
-      ride.requests = [];
-    }
-
-    ride.status = 'cancelled';
-    await ride.save();
-
-    if (req.io) {
-      req.emitRideEvent(req.params.id, 'ride_cancelled', { rideId: req.params.id, ride: ride.toJSON(), adminCancelled: true });
-      req.emitRidePublic(req.params.id, 'ride_cancelled', { rideId: req.params.id, ride: ride.toJSON(), adminCancelled: true });
-    }
+    let requesters = [];
+    const ride = await mutateRide(req.params.id, (r) => {
+      if (['completed', 'cancelled'].includes(r.status)) throw new HttpError(400, `Ride is already ${r.status}.`);
+      requesters = declineAllRequests(r);
+      r.status = 'cancelled';
+    });
+    notifyRemoved(req, requesters, 'ride_cancelled', ride);
+    notifyRide(req, 'ride_cancelled', ride, { adminCancelled: true });
+    notifyPublic(req, 'ride_cancelled', ride);
 
     res.json({ message: 'Ride force-cancelled by admin.', ride });
   } catch (err) {
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
     logger.error('Admin forceCancelRide error:', err.message);
     res.status(500).json({ error: 'Server error cancelling ride.' });
   }
@@ -530,85 +427,53 @@ const getStats = async (req, res) => {
 const banUser = async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
-    const user = await User.findByIdAndUpdate(req.params.id, { isBanned: true }, { new: true, projection: { password: 0 }});
+    if (req.params.id === String(req.user.id)) return res.status(400).json({ error: 'You cannot ban your own account.' });
+    const user = await User.findByIdAndUpdate(req.params.id, { $set: { isBanned: true, ...revokeAllSessions() } }, { returnDocument: 'after' });
     if (!user) return res.status(404).json({ error: 'User not found' });
+    await removeUserFromAllRides(req, user.email);
     res.json({ message: `User ${user.email} has been banned.`, user });
-  } catch (err) { res.status(500).json({ error: 'Server error banning user' }); }
+  } catch (err) {
+    logger.error('Admin error banning user:', err.message);
+    res.status(500).json({ error: 'Server error banning user' });
+  }
 };
 
 const unbanUser = async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
-    const user = await User.findByIdAndUpdate(req.params.id, { isBanned: false }, { new: true, projection: { password: 0 }});
+    const user = await User.findByIdAndUpdate(req.params.id, { isBanned: false }, { returnDocument: 'after' });
     if (!user) return res.status(404).json({ error: 'User not found' });
     res.json({ message: `User ${user.email} has been unbanned.`, user });
-  } catch (err) { res.status(500).json({ error: 'Server error unbanning user' }); }
-};
-
-async function cascadeVerificationStatus(email, newStatus) {
-  const Ride = require('../models/ride');
-  const { emailToKey } = require('../utils/emailKey');
-  const emailKey = emailToKey(email);
-  const rides = await Ride.find({
-    $or: [
-      { riderEmail: email },
-      { passengers: email },
-      { requests: email },
-      { droppedPassengers: email },
-      { declined: email },
-      { kicked: email },
-      { arrivedAt: email },
-      { boardedPassengers: email }
-    ]
-  });
-
-  for (const ride of rides) {
-    let changed = false;
-    if (ride.riderEmail === email && ride.driverVerificationStatus !== newStatus) {
-      ride.driverVerificationStatus = newStatus;
-      changed = true;
-    }
-
-    let details = ride.riderDetails.get(emailKey);
-    if (details) {
-      details.verificationStatus = newStatus;
-      ride.riderDetails.set(emailKey, details);
-      changed = true;
-    }
-    
-    let legacyKey = email.replaceAll('.', '_dot_');
-    let detailsLegacy = ride.riderDetails.get(legacyKey);
-    if (detailsLegacy) {
-      detailsLegacy.verificationStatus = newStatus;
-      ride.riderDetails.set(legacyKey, detailsLegacy);
-      changed = true;
-    }
-    
-    if (changed) {
-      ride.markModified('riderDetails');
-      await ride.save();
-    }
+  } catch (err) {
+    logger.error('Admin error unbanning user:', err.message);
+    res.status(500).json({ error: 'Server error unbanning user' });
   }
-}
+};
 
 const verifyDocuments = async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
-    const user = await User.findByIdAndUpdate(req.params.id, { documentsVerified: true, verificationStatus: 'verified' }, { new: true, projection: { password: 0 }});
+    const user = await User.findByIdAndUpdate(req.params.id, { documentsVerified: true, verificationStatus: 'verified' }, { returnDocument: 'after' });
     if (!user) return res.status(404).json({ error: 'User not found' });
-    await cascadeVerificationStatus(user.email, 'verified');
+    await updateUserInRides(user.email, { verificationStatus: 'verified' });
     res.json({ message: `Documents for ${user.email} verified.`, user });
-  } catch (err) { res.status(500).json({ error: 'Server error verifying docs' }); }
+  } catch (err) {
+    logger.error('Admin error verifying docs:', err.message);
+    res.status(500).json({ error: 'Server error verifying docs' });
+  }
 };
 
 const rejectVerification = async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
-    const user = await User.findByIdAndUpdate(req.params.id, { verificationStatus: 'none', idUrl: '' }, { new: true, projection: { password: 0 }});
+    const user = await User.findByIdAndUpdate(req.params.id, { documentsVerified: false, verificationStatus: 'none', idUrl: '' }, { returnDocument: 'after' });
     if (!user) return res.status(404).json({ error: 'User not found' });
-    await cascadeVerificationStatus(user.email, 'none');
+    await updateUserInRides(user.email, { verificationStatus: 'none' });
     res.json({ message: `Verification rejected for ${user.email}.`, user });
-  } catch (err) { res.status(500).json({ error: 'Server error rejecting verification' }); }
+  } catch (err) {
+    logger.error('Admin error rejecting verification:', err.message);
+    res.status(500).json({ error: 'Server error rejecting verification' });
+  }
 };
 
 const listPendingVerifications = async (req, res) => {

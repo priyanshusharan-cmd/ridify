@@ -24,12 +24,8 @@ For manual setup choose **Static Site**, leave Root Directory empty, set Build
 Command to `bash web-app/build.sh`, Publish Directory to `web-app/dist`, and
 add the environment variable, headers and rewrite from `render.yaml`.
 
-**Existing backend limitation:** HTTP CORS accepts a comma-separated list, but
-Socket.IO currently treats `ALLOWED_ORIGIN` as one string. Use a single canonical
-web origin for both HTTP and realtime connections. If you already have another
-web origin configured, multi-origin support needs a separate backend change;
-do not simply append a second origin and expect chat/tracking to work. Native
-mobile code is unchanged by this web target.
+`ALLOWED_ORIGIN` accepts a comma-separated list, for both HTTP and realtime
+connections. Native mobile code is unchanged by this web target.
 
 ## Local build
 

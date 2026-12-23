@@ -43,7 +43,7 @@ class AvailableRidesScreen extends StatefulWidget {
 }
 
 class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
-  Timer? _pricePollTimer;
+  Timer? _newRideTimer;
   Timer? _pollingTimer;
   late List<dynamic> allRides;
   late List<dynamic> displayedRides;
@@ -88,7 +88,7 @@ class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
 
   @override
   void dispose() {
-    _pricePollTimer?.cancel();
+    _newRideTimer?.cancel();
     _pollingTimer?.cancel();
     
     final svc = SocketService();
@@ -134,6 +134,24 @@ class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
       }
     });
 
+    // A ride that has left or ended can't be booked any more
+    for (final event in ['ride_started', 'ride_ended']) {
+      _onSocket(event, (data) {
+        if (data is! Map || !mounted) return;
+        allRides.removeWhere((r) => r['_id'].toString() == data['rideId']?.toString());
+        _applyFiltersAndSort();
+      });
+    }
+
+    // Someone posted a ride: search again to see whether it fits. Waiting a
+    // moment turns several new rides into one search.
+    _onSocket('ride_created', (_) {
+      _newRideTimer?.cancel();
+      _newRideTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted && _sendingRideId == null) widget.onRefresh?.call();
+      });
+    });
+
     // Update rides after decline frees up capacity or other changes
     _onSocket('ride_updated', (data) {
       if (data == null) return;
@@ -144,7 +162,10 @@ class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
         
         setState(() {
           final idx = allRides.indexWhere((r) => r['_id'].toString() == rideId);
-          if (idx >= 0) {
+          if (idx >= 0 && _seatsLeftFor(ride, allRides[idx]) < widget.selectedSeats) {
+            allRides.removeAt(idx);
+          } else if (idx >= 0) {
+            ride['computedSeatsLeft'] = _seatsLeftFor(ride, allRides[idx]);
             // Preserve computed fields from search that the server doesn't send back
             ride['computedFare'] = allRides[idx]['computedFare'];
             ride['computedDistance'] = allRides[idx]['computedDistance'];
@@ -156,6 +177,31 @@ class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
         _applyFiltersAndSort();
       }
     });
+  }
+
+  /// Free seats on our part of the route after [ride] changed. [searched] is
+  /// the same ride as the search returned it, with our part of the route.
+  int _seatsLeftFor(Map<String, dynamic> ride, dynamic searched) {
+    if (!['available', 'accepted'].contains(ride['status'])) return 0;
+    final int total = (ride['totalSeats'] as num?)?.toInt() ?? 0;
+    final num start = searched['startIndex'] ?? 0;
+    final num end = searched['endIndex'] ?? double.infinity;
+    final spans = [
+      for (final p in (ride['passengers'] as List? ?? [])) ?ride['riderDetails']?[p],
+    ];
+    // The car is fullest right after someone boards, so checking those points is enough.
+    int busiest = 0;
+    for (final at in [start, ...spans.map((d) => (d['startIndex'] as num?) ?? 0)]) {
+      if (at < start || at >= end) continue;
+      int taken = 0;
+      for (final d in spans) {
+        if (((d['startIndex'] as num?) ?? 0) <= at && ((d['endIndex'] as num?) ?? double.infinity) > at) {
+          taken += (d['seats'] as num?)?.toInt() ?? 1;
+        }
+      }
+      if (taken > busiest) busiest = taken;
+    }
+    return total - busiest;
   }
 
   void _applyFiltersAndSort() {
@@ -306,10 +352,6 @@ class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
         "riderName": widget.userName,
         "riderEmail": widget.userEmail,
         "seats": widget.selectedSeats,
-        "computedFare": ride['computedFare'],
-        "computedDistance": ride['computedDistance'],
-        "startIndex": ride['startIndex'],
-        "endIndex": ride['endIndex'],
         "pickupLat": widget.pickupLat,
         "pickupLng": widget.pickupLng,
         "destLat": widget.destLat,
@@ -336,7 +378,8 @@ class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
     } catch (e) {
       debugPrint("❌ Request Error: $e");
       if (mounted) {
-        SnackbarUtil.show(context, "Could not send request. Check your connection.", backgroundColor: Colors.red);
+        SnackbarUtil.show(context, e.toString(), backgroundColor: Colors.red);
+        widget.onRefresh?.call(); // the ride is probably full or gone
       }
     } finally {
       if (mounted) {

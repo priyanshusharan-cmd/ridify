@@ -5,9 +5,7 @@ import '../services/admin_service.dart';
 import '../services/auth_service.dart';
 import '../core/socket_service.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:provider/provider.dart';
-import '../core/user_provider.dart';
-import '../core/rides_provider.dart';
+import '../core/utils.dart';
 
 class AdminPanelScreen extends StatefulWidget {
   const AdminPanelScreen({super.key});
@@ -107,10 +105,7 @@ class _DashboardTabState extends State<_DashboardTab> with AutomaticKeepAliveCli
   }
 
   Future<void> _fetchStats() async {
-    if (mounted) {
-      Provider.of<UserProvider>(context, listen: false).fetchProfile();
-      Provider.of<RidesProvider>(context, listen: false).fetchRides();
-    }
+    if (!mounted) return;
     setState(() { _loading = true; _error = null; });
     try {
       final data = await AdminService.getStats();
@@ -238,7 +233,7 @@ class _DashboardTabState extends State<_DashboardTab> with AutomaticKeepAliveCli
                       CircleAvatar(
                         backgroundColor: isDark ? Colors.white : Colors.black,
                         child: Text(
-                          _getInitials(u['name'] ?? '?'),
+                          initialsOf(u['name'] ?? '?'),
                           style: TextStyle(
                             color: isDark ? Colors.black : Colors.white,
                             fontWeight: FontWeight.bold,
@@ -340,12 +335,6 @@ class _DashboardTabState extends State<_DashboardTab> with AutomaticKeepAliveCli
     );
   }
 
-  String _getInitials(String name) {
-    final parts = name.trim().split(' ');
-    if (parts.isEmpty || parts[0].isEmpty) return '?';
-    if (parts.length == 1) return parts[0][0].toUpperCase();
-    return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-  }
 
   String _formatDate(String? dateStr) {
     if (dateStr == null) return '';
@@ -478,10 +467,7 @@ class _UsersTabState extends State<_UsersTab> with AutomaticKeepAliveClientMixin
   }
 
   Future<void> _fetchUsers({int page = 1}) async {
-    if (mounted) {
-      Provider.of<UserProvider>(context, listen: false).fetchProfile();
-      Provider.of<RidesProvider>(context, listen: false).fetchRides();
-    }
+    if (!mounted) return;
     setState(() { _loading = true; _error = null; });
     try {
       final data = await AdminService.getAllUsers(
@@ -766,7 +752,7 @@ class _UsersTabState extends State<_UsersTab> with AutomaticKeepAliveClientMixin
                         radius: 35,
                         backgroundColor: isDark ? Colors.white : Colors.black,
                         child: Text(
-                          _getInitials(user['name'] ?? '?'),
+                          initialsOf(user['name'] ?? '?'),
                           style: TextStyle(
                             color: isDark ? Colors.black : Colors.white,
                             fontWeight: FontWeight.bold,
@@ -1170,7 +1156,7 @@ class _UsersTabState extends State<_UsersTab> with AutomaticKeepAliveClientMixin
                                             CircleAvatar(
                                               backgroundColor: isDark ? Colors.white : Colors.black,
                                               child: Text(
-                                                _getInitials(user['name'] ?? '?'),
+                                                initialsOf(user['name'] ?? '?'),
                                                 style: TextStyle(
                                                   color: isDark ? Colors.black : Colors.white,
                                                   fontWeight: FontWeight.bold,
@@ -1216,12 +1202,6 @@ class _UsersTabState extends State<_UsersTab> with AutomaticKeepAliveClientMixin
     );
   }
 
-  String _getInitials(String name) {
-    final parts = name.trim().split(' ');
-    if (parts.isEmpty || parts[0].isEmpty) return '?';
-    if (parts.length == 1) return parts[0][0].toUpperCase();
-    return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-  }
 
   String _formatDate(String? dateStr) {
     if (dateStr == null) return '';
@@ -1282,10 +1262,7 @@ class _RidesTabState extends State<_RidesTab> with AutomaticKeepAliveClientMixin
   }
 
   Future<void> _fetchRides({int page = 1}) async {
-    if (mounted) {
-      Provider.of<UserProvider>(context, listen: false).fetchProfile();
-      Provider.of<RidesProvider>(context, listen: false).fetchRides();
-    }
+    if (!mounted) return;
     setState(() { _loading = true; _error = null; });
     try {
       final query = _searchController.text.trim();
@@ -2307,10 +2284,7 @@ class _VerificationsTabState extends State<_VerificationsTab> with AutomaticKeep
   }
 
   Future<void> _fetchPending() async {
-    if (mounted) {
-      Provider.of<UserProvider>(context, listen: false).fetchProfile();
-      Provider.of<RidesProvider>(context, listen: false).fetchRides();
-    }
+    if (!mounted) return;
     setState(() { _loading = true; _error = null; });
     try {
       final users = await AdminService.getPendingVerifications();
@@ -2401,7 +2375,7 @@ class _VerificationsTabState extends State<_VerificationsTab> with AutomaticKeep
                     CircleAvatar(
                       backgroundColor: isDark ? Colors.white : Colors.black,
                       child: Text(
-                        (user['name'] ?? '?').toString().substring(0, 1).toUpperCase(),
+                        initialOf(user['name']?.toString()),
                         style: TextStyle(color: isDark ? Colors.black : Colors.white, fontWeight: FontWeight.bold),
                       ),
                     ),

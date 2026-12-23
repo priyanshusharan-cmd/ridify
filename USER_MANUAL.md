@@ -460,14 +460,14 @@ When you tap **Search**, the Ridify backend performs the following process:
 2. **Apply Filters:**
    - If you selected a specific vehicle type (e.g., "Sedan"), only rides with that vehicle type are returned.
    - If you selected a specific date, only rides departing on that date are returned.
-   - Rides are filtered by time window — your search time must be within 1 hour of the ride's departure time.
+   - With a chosen time, rides within 1 hour of it are returned, also just past midnight. With "Now", you see today's rides and anything leaving within 2 hours.
 
 3. **Route Proximity Matching (The Core Algorithm):**
    For each remaining ride, the algorithm:
    - Takes the ride's **route polyline** (an array of GPS coordinates representing the driver's planned path).
-   - Samples approximately 100 evenly-spaced points along the route for efficiency.
-   - Measures the geographic distance from **your pickup point** to every sampled route point. The closest one becomes your potential pickup index.
-   - Measures the geographic distance from **your destination point** to every sampled route point. The closest one becomes your potential drop-off index.
+   - Measures the distance from **your pickup point** to the whole route, including the road between its points. The closest place becomes your potential pickup index.
+   - Does the same for **your destination point** to find your potential drop-off index.
+   - If the route passes a place twice (a loop or a return trip), the shortest valid ride is used.
    - Checks if both distances are within the **search radius** (default: 2,000 meters, adjustable per deployment).
    - Critically checks that your **pickup index comes BEFORE your drop-off index** along the route — ensuring you're traveling in the same direction as the driver.
 
@@ -475,14 +475,14 @@ When you tap **Search**, the Ridify backend performs the following process:
 
 5. **Route Preference Check:**
    - `flexible` — Your pickup and drop-off can be anywhere along the route.
-   - `shared_start` — Your pickup must be near the start of the route (within the first 10% of route points).
-   - `nonstop` — Your pickup must be near the start AND your drop-off near the end of the route.
+   - `shared_start` — Your pickup must be within the search radius of the start of the route.
+   - `nonstop` — Your pickup must be within the search radius of the start AND your drop-off within it of the end.
 
 6. **Capacity Check (Sweep-Line):** The algorithm verifies that the vehicle has enough available seats on the segment you'd be traveling. This uses the sweep-line algorithm (explained in [Chapter 28](#chapter-28-the-sweep-line-matching-algorithm)).
 
 7. **Fare Calculation:** Your individual fare is calculated as:
    ```
-   Your Fare = Total Fare × (Your Segment Distance / Total Route Distance)
+   Your Fare = Price per Seat × Your Seats × (Your Segment Distance / Total Route Distance)
    ```
    If your segment covers 99% or more of the route, you're charged the full fare to avoid rounding losses.
 
@@ -586,16 +586,18 @@ Tap on any ride card to open the **Ride Details Screen**. Here you'll find:
 The cost-splitting in Ridify is **distance-proportional**, not a simple equal split:
 
 ```
-Rider's Fare = Total Fare × (Rider's Segment Distance / Total Route Distance)
+Rider's Fare = Price per Seat × Seats Booked × (Rider's Segment Distance / Total Route Distance)
 ```
 
 **Example:**
-- A driver publishes a 100 km ride from City A to City D with a total fare of ₹500.
+- A driver publishes a 100 km ride from City A to City D at ₹500 per seat.
 - Rider 1 joins from City A to City B (first 30 km): Fare = ₹500 × (30/100) = **₹150**
 - Rider 2 joins from City B to City D (last 70 km): Fare = ₹500 × (70/100) = **₹350**
 - Both riders can be in the car simultaneously if their segments overlap, and seat availability is managed per-segment.
 
 This system is fair because you only pay for the distance you actually travel.
+
+**One seat at a time:** once a driver accepts you, your requests for other rides at the same time are withdrawn automatically, and you can't request or offer another ride that overlaps with it.
 
 ### 8.5 Cancelling Your Request
 
@@ -737,7 +739,7 @@ To offer a ride, you need:
    |---------|-------------|-------------|
    | **Vehicle Type** | Bike, Sedan, or SUV. | Required. Determines what icon riders see. |
    | **Total Seats** | Number of available seats in your vehicle. | 1–8. |
-   | **Total Fare** | The fare for the complete journey (start to end). | ₹1 to ₹9,999 (configurable). Individual riders pay proportionally based on distance. |
+   | **Fare** | The price per seat for the complete journey (start to end). | ₹1 to ₹9,999 (configurable). Individual riders pay proportionally based on distance. |
    | **Departure Date & Time** | When you plan to leave. | Must be in the future. Can be up to 7 days in advance. |
    | **Route Preference** | How flexible you are about pickup/drop-off locations. | See below. |
 
@@ -762,10 +764,10 @@ To offer a ride, you need:
 
 ### 11.4 Route Distance and Fare Calculation
 
-- The total route distance is calculated using the Turf.js geospatial library, summing up the distances between consecutive route points.
+- The total route distance is checked on the server against the length of the route itself, so an impossible value is ignored.
 - When a rider searches and finds your ride, their individual fare is computed as:
   ```
-  Rider Fare = Your Total Fare × (Rider's Segment Distance / Your Total Route Distance)
+  Rider Fare = Your Price per Seat × Seats × (Rider's Segment Distance / Your Total Route Distance)
   ```
 - This is recalculated on the server — even if a malicious client sends a tampered fare, the server recomputes it independently.
 
@@ -823,7 +825,7 @@ All request acceptance and rider management operations use **optimistic locking*
 - Every ride document has an `optimisticLock` version counter.
 - When the server processes an accept/decline/kick, it includes the current lock version in the database update query.
 - If another update happened in between (e.g., two admins acting simultaneously), the update fails and the system retries automatically (up to 5 times with random 20–100ms jitter).
-- If all retries fail, you'll see a "Concurrent modification detected. Please retry." message.
+- If all retries fail, you'll see a "This ride just changed. Please try again." message.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -842,7 +844,7 @@ All request acceptance and rider management operations use **optimistic locking*
 
 When you're ready to begin your journey:
 1. Open the ride from **Activity** or the Home Screen.
-2. Tap **"Start Ride"**.
+2. Tap **"Start Ride"**. You need at least one accepted passenger, no other ride in progress, and it must be at most 2 hours before departure.
 3. **What happens on the server:**
    - The ride status changes to `started`.
    - A `startedAt` timestamp is recorded.
@@ -851,7 +853,7 @@ When you're ready to begin your journey:
    - For `nonstop` and `shared_start` rides, all accepted passengers are immediately marked as "arrived at" (ready for boarding).
    - All participants receive a `ride_started` event.
    - The ride disappears from search results.
-4. **Live location sharing begins.** Your GPS position is broadcast to all passengers every ~1.5 seconds via Socket.IO.
+4. **Live location sharing begins.** Your GPS position is sent to your passengers every ~1.5 seconds via Socket.IO, and continues while you use a navigation app or the screen is off.
 
 ### 13.2 The Live Tracking Screen (Driver View)
 
@@ -878,7 +880,7 @@ As a driver, the Live Tracking Screen shows:
 
 #### Boarding a Passenger
 
-1. After the passenger gets into your vehicle, tap **"Board"** next to their name.
+1. After you mark **"Arrived"**, the passenger taps **"Board"** on their own phone. Nobody else can do this for them except the driver.
 2. A `boardedAt` timestamp is recorded for the passenger.
 3. The system performs a **physical capacity check** — the total seats currently occupied by boarded passengers plus the new boarding request must not exceed `totalSeats`.
 4. The passenger is moved from the "arrived" list to the `boardedPassengers` list.
@@ -900,7 +902,7 @@ As a driver, the Live Tracking Screen shows:
 | **Arrive** | Per-passenger | All passengers at once | All passengers at once |
 | **Board** | Per-passenger | Per-passenger | Per-passenger |
 | **Drop Off** | Per-passenger | Per-passenger | Per-passenger (or auto at end) |
-| **End Ride** | Must drop off all first (or use Force End) | Auto-drops all remaining | Auto-drops all remaining |
+| **End Ride** | Must drop off all first (or use Force End) | Auto-drops everyone on board | Auto-drops everyone on board |
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -914,8 +916,9 @@ As a driver, the Live Tracking Screen shows:
 
 When all passengers have been dropped off:
 1. Tap **"End Trip"**.
-2. **For Nonstop / Shared Start rides:** All remaining active passengers (boarded or accepted) are automatically dropped off with timestamps.
-3. **For Flexible rides:** You must drop off all passengers individually first. If any are still active, you'll see an error message: *"Cannot end trip. Passengers are still active."* You can use **Force End** (`force=true`) to auto-drop everyone.
+2. **For Nonstop / Shared Start rides:** Everyone on board is automatically dropped off with timestamps.
+3. **For Flexible rides:** You must drop off all passengers individually first. **Force End** (`force=true`) drops everyone on board.
+   Passengers who never boarded are removed and pay nothing; without Force End you are asked to remove them first.
 4. The ride status changes to `completed` and a `completedAt` timestamp is recorded.
 5. All participants receive a `ride_ended` event.
 
@@ -931,10 +934,10 @@ After ending the trip, you see the **Driver Completion Screen** with:
 
 Your total earnings for a ride = Sum of all passengers' individual fares.
 
-Since fares are distance-proportional, if your total fare was ₹500 for a 100 km ride:
+Since fares are distance-proportional, at ₹500 per seat for a 100 km ride, with one seat each:
 - Rider A traveled 30 km → Paid ₹150
 - Rider B traveled 70 km → Paid ₹350
-- **Your total earnings: ₹500** (matching the fare you set)
+- **Your total earnings: ₹500**
 
 Note: In the current version, Ridify does not take a commission. The full fare goes to the driver.
 
@@ -1001,15 +1004,15 @@ Every ride has a dedicated **group chat room**. This allows the driver and all a
 |---------|-------------|
 | **Reply-to** | You can reply to a specific message. The reply includes the original sender's name and text. |
 | **Real-time delivery** | Messages are delivered instantly via Socket.IO to all participants — both through the ride room and direct per-user emission for reliability. |
-| **HTML sanitization** | All messages are stripped of HTML tags server-side using `sanitize-html` to prevent XSS attacks. |
+| **HTML sanitization** | HTML tags are removed server-side, and the apps only ever show messages as plain text. |
 | **Sender name** | The sender's name is always fetched fresh from the database — not from client input — preventing impersonation. |
-| **Chat history** | Messages are stored in the ride document's `chatMessages` array (max 500 messages per ride). The full chat history is available when you open the chat screen. |
+| **Chat history** | Messages are stored in the ride document's `chatMessages` array (the latest 500 per ride). The full chat history is available when you open the chat screen. |
 | **Offline resilience** | Messages are emitted to participants' personal socket rooms in addition to the ride room. This ensures delivery even if the user's ride room membership was lost due to a mobile data NAT timeout. |
 
 ### 16.5 Chat Limitations
 
 - Chat is **disabled** once a ride is `completed` or `cancelled`.
-- Maximum 500 messages per ride (server-enforced).
+- The latest 500 messages per ride are kept; older ones roll off.
 - Each message has a maximum length of 1,000 characters (server-enforced).
 - No image or file sharing (text only in the current version).
 
@@ -1172,7 +1175,8 @@ When you update a user's name, the change is **automatically cascaded** across:
 2. **Cascade effects:**
    - All active rides where they are the driver are **cancelled**.
    - All co-passengers and requesters on those rides are notified via Socket.IO.
-   - Their pending requests on other rides are removed.
+   - Their seats and pending requests on other rides are freed, and those drivers are notified.
+   - They are signed out on every device.
    - Their user record is permanently deleted.
 
 ### 20.7 Bulk Delete
@@ -1315,12 +1319,11 @@ Ridify follows a **client-server architecture** with four distinct layers:
 | Runtime | Node.js 20+ | JavaScript runtime. |
 | HTTP Framework | Express 5.x | RESTful API routing and middleware. |
 | WebSocket Server | Socket.IO 4.8 | Real-time event broadcasting. |
-| Geospatial Math | `@turf/turf` | Sweep-line calculations, distance measurements, point-in-route matching. |
+| Geospatial Math | `utils/routeMatcher.js` | Distance measurements, route matching and fares, without a library. |
 | Authentication | `jsonwebtoken` + `bcrypt` | JWT token signing/verification + password hashing. |
 | Logging | `winston` | Structured, leveled logging (info, warn, error). |
 | Security | `helmet` | HTTP security headers (CSP, HSTS, X-Frame-Options, etc.). |
 | Rate Limiting | `express-rate-limit` | Per-IP and per-email request throttling. |
-| Input Sanitization | `sanitize-html` | Strip HTML/XSS from chat messages. |
 
 ### 24.3 Database Layer (MongoDB)
 
@@ -1543,7 +1546,7 @@ WebSocket connections are also authenticated:
 - `accepted` → `available`: When all passengers and requests are removed.
 - `available`/`accepted`/`full` → `started`: When the driver starts the ride. Pending requests are auto-declined.
 - `started` → `completed`: When the driver ends the ride.
-- Any active state → `cancelled`: By driver, admin, or auto-cleanup (stale rides stuck in `started` for >6 hours).
+- Any active state → `cancelled`: By driver, admin, or auto-cleanup (rides that were never started or never ended, see [32.4](#324-stale-ride-auto-cleanup)).
 - `completed`/`cancelled` → *(auto-deleted)*: After 30 days via MongoDB TTL index.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
@@ -1795,7 +1798,7 @@ Ridify configures Helmet with the following policies:
 - **Email validation:** Regex-based format check (`^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$`).
 - **ObjectId validation:** MongoDB `ObjectId.isValid()` check on all ID parameters.
 - **Field length limits:** Configurable `MAX_FIELD_LENGTH` (default 500) enforced on names, emails, and search queries.
-- **Chat sanitization:** All chat messages pass through `sanitize-html` with zero allowed tags — stripping all HTML to prevent XSS.
+- **Chat sanitization:** HTML tags are removed from all chat messages, and the apps render them as plain text.
 - **Regex escaping:** Admin search queries have special regex characters escaped to prevent ReDoS attacks.
 - **JSON body limit:** Requests are limited to 1 MB.
 - **API caching disabled:** All `/api` routes set `Cache-Control: no-store` to prevent stale data.
@@ -1810,13 +1813,16 @@ Ridify configures Helmet with the following policies:
 
 | Limiter | Scope | Window | Max Requests | Applied To |
 |---------|-------|--------|-------------|------------|
-| **Global** | Per IP | 1 minute | 200 | All routes |
-| **Auth** | Per IP + Email | 15 minutes | 1,000 | `/api/auth/*` |
-| **Ride** | Per User Email or IP | 1 minute | 300 | `/api/rides/*` |
+| **Global** | Per account (per IP when signed out) | 1 minute | 200 (400 signed out) | All routes |
+| **Ride** | Per account | 1 minute | 150 | `/api/rides/*` |
+| **Login** | Per IP + Email | 15 minutes | 15 failed attempts | Login, sign-up, change password |
+| **OTP emails** | Per IP | 15 minutes | 100 (`OTP_RATE_LIMIT_MAX`) | OTP requests |
+
+Signed-in people are counted per account, so students sharing campus Wi-Fi never use up each other's allowance.
 
 ### 32.2 OTP Brute Force Protection
 
-- **Signup OTP:** Cannot request another OTP within 10 minutes of the last request.
+- **Signup OTP:** Cannot request another OTP within 10 minutes of the last request. Max 5 wrong attempts.
 - **Login OTP:** Cannot request another OTP within 10 minutes. Max 5 wrong OTP attempts — after that, the OTP is invalidated.
 - **Login OTP Expiry:** OTPs expire after 10 minutes.
 
@@ -1829,10 +1835,10 @@ Critical ride operations (request, accept, board, dropoff, arrive, start) use op
 
 ### 32.4 Stale Ride Auto-Cleanup
 
-A background job runs every 30 minutes (first run after 5 minutes of server start):
-- Finds rides with status `started` where `startedAt` is more than 6 hours ago.
-- Automatically cancels them to prevent orphaned "in progress" rides.
-- Logged as a warning: `Auto-cancelled N stale ride(s)`.
+A background job runs every 10 minutes (first run 1 minute after server start) and notifies everyone affected:
+- Rides with passengers that **never started** are cancelled 3 hours after departure.
+- Rides that were **never ended** are closed 6 hours after their estimated driving time, so long trips are not cut off. If anyone travelled they are completed, otherwise cancelled.
+- Logged as a warning: `Closed N forgotten ride(s)`.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -2098,7 +2104,7 @@ The codebase includes a policy comment noting that before production deployment,
 | Problem | Cause | Solution |
 |---------|-------|----------|
 | "Too many requests, please slow down" | You've exceeded the global rate limit (200 req/min). | Wait a moment and try again. |
-| "Too many auth attempts" | You've exceeded the auth rate limit (1000 req/15 min). | Wait 15 minutes. |
+| "Too many attempts" | 15 wrong logins or codes for one account in 15 minutes. | Wait 15 minutes. |
 | Socket disconnects frequently | Mobile data instability, NAT timeouts. | The app auto-reconnects with generous ping settings (25s interval, 20s timeout). Ensure you have stable connectivity. |
 | Events not received in real-time | Socket room membership lost after reconnect. | The app uses dual-channel emission (room + direct). If still missing events, close and reopen the ride screen. |
 
@@ -2291,7 +2297,6 @@ This appendix documents every environment variable used by the Ridify backend se
 | `SEARCH_TIME_WINDOW_MS` | No | `3600000` (1 hour) | Maximum time difference (in milliseconds) between the rider's search time and the ride's departure time for a match. Default is 1 hour. |
 | `CHAT_MAX_LENGTH` | No | `1000` | Maximum character length for a single chat message. Messages exceeding this length are rejected. |
 | `MAX_FARE` | No | `9999` | Maximum fare (in ₹) that a driver can set for a ride. Prevents unreasonable fare entries. |
-| `MAX_PRICE_RUPEES` | No | `99999` | Maximum price value exposed via the `/api/config` endpoint for client-side validation. |
 
 ### A.7 Email Configuration (EmailJS)
 
@@ -2380,7 +2385,7 @@ flutter run
 | **Process Management** | Use PM2 or systemd to keep the Node.js process running and auto-restart on crashes. |
 | **CORS** | Set `ALLOWED_ORIGIN` to your specific frontend URL(s). Never use `*` in production for web clients. |
 | **Logging** | Set `LOG_LEVEL=info` or `LOG_LEVEL=warn` in production to reduce log volume. |
-| **Rate Limiting** | The default limits (200 req/min global, 1000 auth/15min) are suitable for moderate traffic. Adjust for larger deployments. |
+| **Rate Limiting** | The default limits (see [Chapter 32](#chapter-32-rate-limiting--abuse-prevention)) are suitable for moderate traffic. Adjust for larger deployments. |
 | **Stale Ride Cleanup** | The built-in cleanup job runs every 30 minutes. For production, consider implementing a dedicated ride archival job before TTL deletion. |
 | **Monitoring** | Use the `/health` endpoint for uptime monitoring (returns 200 when MongoDB is connected, 503 otherwise). |
 
@@ -2547,7 +2552,7 @@ The API Client (`api_client.dart`) is the backbone of all HTTP communication:
 
 **Possible cause:** The driver force-closed the app without ending the trip, or lost connectivity permanently.
 
-**Resolution:** The server runs a **stale ride cleanup job** every 30 minutes. Any ride stuck in `started` for more than 6 hours is automatically cancelled. Admins can also force-cancel the ride from the Admin Panel at any time.
+**Resolution:** The server runs a **stale ride cleanup job** every 10 minutes. A ride still `started` 6 hours after its estimated driving time is closed automatically. Admins can also force-cancel the ride from the Admin Panel at any time.
 
 ### E.7 Passenger Shows Wrong Name
 
