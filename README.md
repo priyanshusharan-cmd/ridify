@@ -748,6 +748,8 @@ Every screen ships in **light** and **dark**. Expand a section to browse.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
+**Policies:** [Privacy policy](docs/PRIVACY_POLICY.md) · [Terms and conditions](docs/TERMS_AND_CONDITIONS.md)
+
 ## 📄 License
 
 Copyright © 2026 Priyanshu Sharan. **All rights reserved.** The app is free to use. You may view the code and run it on your own computer to learn from it, but you may not reuse it, share copies of it or present it as your own work without written permission. See [LICENSE](LICENSE).
