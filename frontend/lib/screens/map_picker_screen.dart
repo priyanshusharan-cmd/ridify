@@ -1,198 +1,347 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' hide Path;
+import '../core/place.dart';
 import '../services/location_service.dart';
-import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
-import 'dart:math' as math;
-import '../widgets/address_search_widget.dart';
+import '../ui/controls.dart';
+import '../ui/icons.dart';
+import '../ui/map.dart';
+import '../ui/motion.dart';
+import '../ui/pieces.dart';
+import '../ui/press.dart';
+import '../ui/toast.dart';
+import '../ui/tokens.dart';
+import 'place_search_screen.dart';
 
+/// Slide the map under the pin. Gives back a [Place].
 class MapPickerScreen extends StatefulWidget {
-  final LatLng? initialPosition;
-  const MapPickerScreen({super.key, this.initialPosition});
+  const MapPickerScreen({super.key, required this.pin, this.start});
+
+  /// "pickup" or "drop"
+  final String pin;
+  final LatLng? start;
 
   @override
   State<MapPickerScreen> createState() => _MapPickerScreenState();
 }
 
-class _MapPickerScreenState extends State<MapPickerScreen> {
-  final MapController _mapController = MapController();
-  late LatLng _centerPosition;
-  final TextEditingController _searchController = TextEditingController();
-  bool _isLoading = false;
-  bool _isLocating = true;
+class _MapPickerScreenState extends State<MapPickerScreen> with TickerProviderStateMixin, MapGlide {
+  static const _delhi = LatLng(28.6315, 77.2167);
+  late LatLng _spot = widget.start ?? _delhi;
+  final _lifted = ValueNotifier(false);
+  Timer? _settle;
+  Place? _place;
+  bool _naming = false, _locating = false, _setting = false;
+  int _turn = 0;
 
   @override
   void initState() {
     super.initState();
-    if (widget.initialPosition != null) {
-      _centerPosition = widget.initialPosition!;
-      _isLocating = false;
-    } else {
-      _centerPosition = const LatLng(28.6139, 77.2090); // Default to New Delhi
-      _determinePosition();
-    }
-  }
-
-  Future<void> _determinePosition() async {
-    try {
-      final position = await LocationService.getCurrentPosition();
-      if (!mounted) return;
-      if (position != null) {
-        setState(() {
-          _centerPosition = LatLng(position.latitude, position.longitude);
-          _isLocating = false;
-        });
-        _mapController.move(_centerPosition, 15.0);
-      } else {
-        setState(() => _isLocating = false);
-      }
-    } catch (e) {
-      if (mounted) setState(() => _isLocating = false);
-      debugPrint("Error getting location: $e");
-    }
-  }
-
-  Future<void> _selectLocation() async {
-    setState(() => _isLoading = true);
-    final lat = _centerPosition.latitude;
-    final lng = _centerPosition.longitude;
-    final displayName = await LocationService.reverseGeocode(lat, lng);
-    if (!mounted) return;
-    Navigator.pop(context, {
-      // The spot is what counts: a missing address must not block choosing it
-      'name': displayName ?? "Pinned location (${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)})",
-      'lat': lat,
-      'lng': lng,
-    });
+    widget.start == null ? _toMe(quiet: true) : _name();
   }
 
   @override
   void dispose() {
-    _searchController.dispose();
+    _settle?.cancel();
+    _lifted.dispose();
     super.dispose();
+  }
+
+  Future<void> _toMe({bool quiet = false}) async {
+    if (_locating) return;
+    setState(() => _locating = true);
+    final p = await LocationService.getCurrentPosition();
+    if (!mounted) return;
+    setState(() => _locating = false);
+    if (p != null) {
+      glideTo(LatLng(p.latitude, p.longitude), zoom: 16);
+    } else if (!quiet) {
+      Toast.bad(context, 'Turn on location for Ridify in Settings to use this.');
+    } else {
+      _name();
+    }
+  }
+
+  void _moved(MapCamera cam, bool byHand) {
+    if (byHand) stopGlide();
+    _spot = cam.center;
+    _lifted.value = true;
+    _settle?.cancel();
+    _settle = Timer(const Duration(milliseconds: 260), () {
+      if (!mounted) return;
+      _lifted.value = false;
+      if (byHand) HapticFeedback.selectionClick();
+      _name();
+    });
+  }
+
+  /// Looks up the address once the map has been still for a moment.
+  Future<void> _name() async {
+    final turn = ++_turn, at = _spot;
+    setState(() => _naming = true);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    if (!mounted || turn != _turn) return;
+    final name = await LocationService.reverseGeocode(at.latitude, at.longitude);
+    if (!mounted || turn != _turn) return;
+    setState(() {
+      _naming = false;
+      // The spot is what counts: a missing address must not block choosing it
+      _place = Place(name ?? 'Pinned spot, ${at.latitude.toStringAsFixed(5)}, ${at.longitude.toStringAsFixed(5)}', at);
+    });
+  }
+
+  Future<void> _choose() async {
+    if (_setting) return;
+    setState(() => _setting = true);
+    _settle?.cancel();
+    final at = _spot;
+    if (_place == null || _place!.at != at) {
+      _turn++;
+      final name = await LocationService.reverseGeocode(at.latitude, at.longitude);
+      if (!mounted) return;
+      _place = Place(name ?? 'Pinned spot, ${at.latitude.toStringAsFixed(5)}, ${at.longitude.toStringAsFixed(5)}', at);
+    }
+    Navigator.pop(context, _place);
+  }
+
+  Future<void> _search() async {
+    final p = await Navigator.push<Place>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlaceSearchScreen(hint: 'Search places', pin: widget.pin, withMap: false),
+      ),
+    );
+    if (p == null || !mounted) return;
+    setState(() => _place = p);
+    glideTo(p.at, zoom: 16);
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = context.c, safe = MediaQuery.paddingOf(context);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text("Choose Location"),
-        backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
-        foregroundColor: Theme.of(context).appBarTheme.iconTheme?.color ?? Colors.white,
-      ),
-      body: Stack(
+      body: Column(
         children: [
-          FlutterMap(
-            mapController: _mapController,
-            options: MapOptions(
-              initialCenter: _centerPosition,
-              initialZoom: 15.0,
-              // Nothing on screen shows this value, so no rebuild while panning
-              onPositionChanged: (position, hasGesture) => _centerPosition = position.center,
-            ),
-            children: [
-              TileLayer(
-                urlTemplate: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-                userAgentPackageName: "com.ridify.app",
-                tileProvider: CancellableNetworkTileProvider(),
-              ),
-            ],
-          ),
-          const Center(
-            child: Padding(
-              padding: EdgeInsets.only(bottom: 40.0), // Offset slightly to point correctly
-              child: Icon(Icons.location_on, size: 50, color: Colors.red),
-            ),
-          ),
-          if (_isLocating)
-            Container(
-              color: Colors.black.withValues(alpha: 0.3),
-              child: const Center(child: CircularProgressIndicator()),
-            ),
-          Positioned(
-            bottom: 30,
-            left: 20,
-            right: 20,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF2C2C2C) : Colors.black,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-              ),
-              onPressed: _isLoading ? null : _selectLocation,
-              child: _isLoading
-                  ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                  : const Text("Select this location", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
-            ),
-          ),
-          Positioned(
-            top: 20, left: 20, right: 20,
-            child: Container(
-              decoration: BoxDecoration(
-                color: Theme.of(context).cardColor,
-                borderRadius: BorderRadius.circular(15),
-                boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6, offset: Offset(0, 3))],
-              ),
-              child: AddressSearchWidget(
-                controller: _searchController,
-                hintText: "Search places...",
-                prefixIcon: Icons.search,
-                iconColor: Colors.grey,
-                onSelected: (name, lat, lon) {
-                  setState(() {
-                    _centerPosition = LatLng(lat, lon);
-                  });
-                  _mapController.move(_centerPosition, 15.0);
-                },
-              ),
-            ),
-          ),
-          Positioned(
-            bottom: 100, right: 20,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+          Expanded(
+            child: Stack(
               children: [
-                GestureDetector(
-                  onTap: () {
-                    setState(() => _isLocating = true);
-                    _determinePosition();
-                  },
-                  child: Container(
-                    width: 40, height: 40,
-                    decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))]),
-                    child: const Icon(Icons.my_location, color: Colors.black, size: 20),
+                Positioned.fill(
+                  child: FlutterMap(
+                    mapController: map,
+                    options: MapOptions(
+                      initialCenter: _spot,
+                      initialZoom: 16,
+                      minZoom: 4,
+                      maxZoom: 19,
+                      backgroundColor: MapTiles.blank,
+                      backgroundGridOptions: null,
+                      onPositionChanged: _moved,
+                    ),
+                    children: const [MapTiles()],
                   ),
                 ),
-                const SizedBox(height: 12),
-                GestureDetector(
-                  onTap: () {
-                    try { _mapController.rotate(0); } catch (_) {}
-                  },
-                  child: Container(
-                    width: 40, height: 40,
-                    decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))]),
-                    child: StreamBuilder<MapEvent>(
-                      stream: _mapController.mapEventStream,
-                      builder: (context, snapshot) {
-                        double rotation = 0;
-                        try { rotation = _mapController.camera.rotation; } catch (_) {}
-                        return Transform.rotate(
-                          angle: (-rotation - 45) * (math.pi / 180),
-                          child: Icon(
-                            Icons.explore,
-                            color: rotation.abs() > 1 ? Colors.red : Colors.black,
-                            size: 20,
+                const MapVeil(),
+                // The tip of the pin is the exact middle of the map
+                Center(
+                  child: IgnorePointer(
+                    child: SizedBox(
+                      height: 140,
+                      child: Column(
+                        children: [
+                          SizedBox(
+                            height: 70,
+                            child: ValueListenableBuilder(
+                              valueListenable: _lifted,
+                              builder: (_, up, _) => _Pin(up: up),
+                            ),
                           ),
-                        );
-                      },
+                        ],
+                      ),
                     ),
+                  ),
+                ),
+                Positioned(
+                  left: kGutter,
+                  right: kGutter,
+                  top: safe.top + 8,
+                  child: Container(
+                    height: 58,
+                    decoration: BoxDecoration(
+                      color: c.bg,
+                      borderRadius: BorderRadius.circular(Corner.card),
+                      boxShadow: const [BoxShadow(color: Color(0x24000000), blurRadius: 18, offset: Offset(0, 5))],
+                    ),
+                    child: Row(
+                      children: [
+                        Pressable(
+                          onTap: () => Navigator.maybePop(context),
+                          label: 'Back',
+                          child: SizedBox(
+                            width: 54,
+                            height: 58,
+                            child: Center(child: RIcon(Ic.back, size: 22, color: c.ink)),
+                          ),
+                        ),
+                        Expanded(
+                          child: Pressable(
+                            onTap: _search,
+                            scale: .99,
+                            child: SizedBox(
+                              height: 58,
+                              child: Row(
+                                children: [
+                                  RIcon(Ic.search, size: 19, color: c.sub),
+                                  const SizedBox(width: 10),
+                                  Text('Search places', style: T.of(17, 550, color: c.sub)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Positioned(left: 12, bottom: 34, child: MapCredit()),
+                Positioned(
+                  right: kGutter,
+                  bottom: 44,
+                  child: Column(
+                    children: [
+                      NorthButton(
+                        map: map,
+                        onTap: faceNorth,
+                        icon: RIcon(Ic.compass, size: 22, color: c.ink),
+                      ),
+                      const SizedBox(height: 12),
+                      _locating
+                          ? Container(
+                              width: 48,
+                              height: 48,
+                              alignment: Alignment.center,
+                              decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                              child: const Dots(size: 5),
+                            )
+                          : RoundButton(Ic.locate, label: 'Go to where I am', size: 48, floating: true, onTap: _toMe),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
+          Transform.translate(
+            offset: const Offset(0, -28),
+            child: Container(
+              decoration: BoxDecoration(
+                color: c.bg,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(Corner.sheet)),
+              ),
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    height: MediaQuery.textScalerOf(context).scale(62),
+                    child: Swap(
+                      alignment: Alignment.topLeft,
+                      child: _naming || _place == null
+                          ? const Column(
+                              key: ValueKey('finding'),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(height: 6),
+                                Bone(width: 190, height: 22),
+                                SizedBox(height: 10),
+                                Bone(width: 130, height: 14),
+                              ],
+                            )
+                          : Column(
+                              key: ValueKey(_place!.address),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _place!.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: T.of(24, 750, color: c.ink, height: 1.2, track: -.02),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  _place!.detail,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: T.note.copyWith(color: c.sub),
+                                ),
+                              ],
+                            ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  RButton('Set as ${widget.pin}', busy: _setting, onTap: _choose),
+                ],
+              ),
+            ),
+          ),
+          // Takes back the space the sheet overlaps
+          SizedBox(
+            height: (safe.bottom > 16 ? safe.bottom : 16) - 24 < 0 ? 0 : (safe.bottom > 16 ? safe.bottom : 16) - 24,
+          ),
         ],
       ),
     );
   }
+}
+
+/// Lifts while the map moves and drops when it stops.
+class _Pin extends StatelessWidget {
+  const _Pin({required this.up});
+  final bool up;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    alignment: Alignment.bottomCenter,
+    clipBehavior: Clip.none,
+    children: [
+      AnimatedScale(
+        scale: up ? .7 : 1,
+        duration: Motion.fast,
+        curve: Motion.out,
+        child: Container(
+          width: 20,
+          height: 7,
+          decoration: const BoxDecoration(
+            color: Color(0x40000000),
+            borderRadius: BorderRadius.all(Radius.elliptical(10, 3.5)),
+          ),
+        ),
+      ),
+      AnimatedSlide(
+        offset: Offset(0, up ? -.24 : -.04),
+        duration: up ? Motion.press : const Duration(milliseconds: 280),
+        curve: Motion.out,
+        child: CustomPaint(size: const Size(44, 58), painter: _PinPainter()),
+      ),
+    ],
+  );
+}
+
+class _PinPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height, r = w / 2;
+    final p = Path()
+      ..moveTo(r, h)
+      ..cubicTo(r * .72, h * .8, 0, h * .62, 0, r)
+      ..arcToPoint(Offset(w, r), radius: Radius.circular(r))
+      ..cubicTo(w, h * .62, r * 1.28, h * .8, r, h)
+      ..close();
+    canvas.drawShadow(p, const Color(0xFF000000), 5, false);
+    canvas.drawPath(p, Paint()..color = const Color(0xFF000000));
+    canvas.drawCircle(Offset(r, r), r * .36, Paint()..color = const Color(0xFFFFFFFF));
+  }
+
+  @override
+  bool shouldRepaint(_PinPainter old) => false;
 }

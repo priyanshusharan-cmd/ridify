@@ -1,568 +1,327 @@
-import '../core/constants.dart';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'dart:async';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-
-import '../widgets/address_search_widget.dart';
-import 'map_picker_screen.dart';
-import 'available_rides_screen.dart';
-import '../services/ride_service.dart';
+import '../core/place.dart';
 import '../services/location_service.dart';
+import '../ui/controls.dart';
+import '../ui/map.dart';
+import '../ui/motion.dart';
+import '../ui/pieces.dart';
+import '../ui/toast.dart';
+import '../ui/tokens.dart';
+import '../ui/trip_form.dart';
+import 'map_picker_screen.dart';
+import 'place_search_screen.dart';
+import 'results_screen.dart';
 
+/// Where, when, how many seats and how far you'll walk.
 class FindRideScreen extends StatefulWidget {
-  final String userName;
-  final String userEmail;
-  const FindRideScreen({super.key, required this.userName, required this.userEmail});
+  const FindRideScreen({super.key, required this.userName, required this.userEmail, this.to, this.leave});
+  final String userName, userEmail;
+
+  /// Already chosen on the way here.
+  final Place? to;
+  final DateTime? leave;
 
   @override
   State<FindRideScreen> createState() => _FindRideScreenState();
 }
 
 class _FindRideScreenState extends State<FindRideScreen> {
-  final TextEditingController pickupController = TextEditingController();
-  final TextEditingController destinationController = TextEditingController();
-
-  String selectedVehicle = 'Any';
-  int selectedSeats = 1;
-  double walkableRadius = 1000; // Default 1km
-  bool isSearching = false;
-  List<dynamic>? _searchResults;
-
-  DateTime? _selectedDate;
-  TimeOfDay? _selectedTime;
-  bool _scheduleLater = false;
-  double? pickupLat;
-  double? pickupLng;
-  double? destLat;
-  double? destLng;
+  Place? _from;
+  late Place? _to = widget.to;
+  late DateTime? _leave = widget.leave;
+  int _seats = 1;
+  double _walk = 1000;
+  bool _locating = true;
 
   @override
   void initState() {
     super.initState();
-    _autofillLocation();
+    _whereAmI();
   }
 
-  Future<void> _autofillLocation() async {
+  Future<void> _whereAmI() async {
     try {
-      final position = await LocationService.getCurrentPosition();
-      if (position == null) return;
-      final displayName = await LocationService.reverseGeocode(position.latitude, position.longitude);
-      // GPS can take a while: never replace a pickup the user chose meanwhile
-      if (!mounted || pickupLat != null || pickupController.text.isNotEmpty) return;
-      setState(() {
-        pickupController.text = displayName ?? "Current location";
-        pickupLat = position.latitude;
-        pickupLng = position.longitude;
-      });
+      final p = await LocationService.getCurrentPosition();
+      if (p == null) return;
+      final name = await LocationService.reverseGeocode(p.latitude, p.longitude);
+      // GPS can take a while: never replace a pickup chosen in the meantime
+      if (mounted && _from == null) {
+        setState(() => _from = Place(name ?? 'Current location', LatLng(p.latitude, p.longitude)));
+      }
     } catch (e) {
-      debugPrint("Autofill Error: $e");
+      debugPrint('Where am I: $e');
+    } finally {
+      if (mounted) setState(() => _locating = false);
     }
   }
 
-  int getMaxSeats() {
-    if (selectedVehicle == 'Bike') return 1;
-    if (selectedVehicle == 'Sedan') return 4;
-    return 6; // SUV or Any
+  Future<void> _ask({required bool from, bool map = false}) async {
+    final now = from ? _from : _to;
+    final pin = from ? 'pickup' : 'drop';
+    final near = now?.at ?? _from?.at;
+    final p = await Navigator.push<Place>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => map
+            ? MapPickerScreen(pin: pin, start: near)
+            : PlaceSearchScreen(hint: from ? 'Where from?' : 'Where to?', pin: pin, near: near),
+      ),
+    );
+    if (p == null || !mounted) return;
+    setState(() => from ? _from = p : _to = p);
   }
 
-
-
-  void _swapLocations() {
-    setState(() {
-      final tempText = pickupController.text;
-      pickupController.text = destinationController.text;
-      destinationController.text = tempText;
-
-      final tempLat = pickupLat;
-      pickupLat = destLat;
-      destLat = tempLat;
-
-      final tempLng = pickupLng;
-      pickupLng = destLng;
-      destLng = tempLng;
-    });
+  Future<void> _when() async {
+    final l = await askWhen(context, _leave);
+    if (l != null && mounted) setState(() => _leave = l.at);
   }
 
-  Future<void> _selectLater(BuildContext context) async {
-    final prevLater = _scheduleLater;
-    final prevDate = _selectedDate;
-    final prevTime = _selectedTime;
-    setState(() {
-      _scheduleLater = true;
-      _selectedDate = null;
-      _selectedTime = null;
-    });
-    await _pickDate(context);
-    if (!context.mounted) return;
-    if (_selectedDate != null) {
-      await _pickTime(context);
-      if (!context.mounted) return;
+  void _search() {
+    // Anything missing opens itself, so the button always does something
+    if (_to == null) {
+      _ask(from: false);
+      return;
     }
-    // Cancelling either picker keeps the previous choice ("Now" if none)
-    if (_selectedDate == null || _selectedTime == null) {
-      setState(() {
-        _scheduleLater = prevLater;
-        _selectedDate = prevDate;
-        _selectedTime = prevTime;
-      });
+    if (_from == null) {
+      _ask(from: true);
+      return;
     }
-  }
-
-  String _laterSubtitle() {
-    if (!_scheduleLater || _selectedDate == null || _selectedTime == null) return "Pick date & time";
-    return "${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year} · ${_selectedTime!.format(context)}";
-  }
-
-  Widget _buildScheduleCard(String title, String subtitle, IconData icon, bool isSelected, VoidCallback onTap) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: 85,
-          margin: const EdgeInsets.symmetric(horizontal: 5),
-          decoration: BoxDecoration(
-            color: isSelected ? (isDark ? const Color(0xFF2C2C2C) : Colors.black) : Theme.of(context).cardColor,
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(color: isSelected ? Colors.white : Colors.transparent, width: 2.0),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: isSelected ? Colors.white : Theme.of(context).textTheme.bodyMedium?.color?.withValues(alpha: 0.5)),
-              const SizedBox(height: 5),
-              Text(title, style: TextStyle(color: isSelected ? Colors.white : Theme.of(context).textTheme.bodyLarge?.color, fontWeight: FontWeight.bold)),
-              Text(subtitle, style: TextStyle(fontSize: 12, color: isSelected ? Colors.white70 : Theme.of(context).textTheme.bodyMedium?.color?.withValues(alpha: 0.6))),
-            ],
-          ),
+    if (_from!.sameSpot(_to!)) return Toast.bad(context, 'Pickup and drop are the same place.');
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ResultsScreen(
+          query: RideQuery(from: _from!, to: _to!, seats: _seats, walk: _walk.round(), leave: _leave),
+          userName: widget.userName,
+          userEmail: widget.userEmail,
         ),
       ),
     );
-  }
-
-  Future<void> _pickDate(BuildContext context) async {
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now(),
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: kMaxDaysAhead)),
-      builder: (context, child) {
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: isDark
-                ? const ColorScheme.dark(primary: Colors.white, onPrimary: Colors.black, surface: Color(0xFF1E1E1E))
-                : const ColorScheme.light(primary: Colors.black, onPrimary: Colors.white),
-          ),
-          child: child!,
-        );
-      },
-    );
-    if (picked != null) setState(() => _selectedDate = picked);
-  }
-
-  Future<void> _pickTime(BuildContext context) async {
-    final TimeOfDay? picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.now(),
-      builder: (context, child) {
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: isDark
-                ? const ColorScheme.dark(primary: Colors.white, onPrimary: Colors.black, surface: Color(0xFF1E1E1E))
-                : const ColorScheme.light(primary: Colors.black, onPrimary: Colors.white),
-          ),
-          child: child!,
-        );
-      },
-    );
-    if (picked != null) setState(() => _selectedTime = picked);
-  }
-
-  Future<void> startSearch() async {
-    if (pickupController.text.trim().isEmpty ||
-        destinationController.text.trim().isEmpty || pickupLat == null || destLat == null) {
-      ScaffoldMessenger.of(context)..clearSnackBars()..showSnackBar(
-        const SnackBar(
-          content: Text("Please select valid locations for both Pickup and Destination!"),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
-      return;
-    }
-
-    if (pickupLat == destLat && pickupLng == destLng) {
-      ScaffoldMessenger.of(context)..clearSnackBars()..showSnackBar(
-        const SnackBar(
-          content: Text("Pickup and destination cannot be the same!"),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
-      return;
-    }
-
-    setState(() => isSearching = true);
-
-    try {
-      DateTime dateToSearch = _selectedDate ?? DateTime.now();
-      String dateStr = "${dateToSearch.day}/${dateToSearch.month}/${dateToSearch.year}";
-
-      String? timeEpoch;
-      if (_selectedTime != null) {
-        final searchDt = DateTime(
-          dateToSearch.year,
-          dateToSearch.month,
-          dateToSearch.day,
-          _selectedTime!.hour,
-          _selectedTime!.minute,
-        );
-        timeEpoch = "${searchDt.millisecondsSinceEpoch}";
-      }
-
-      final validRides = await RideService.searchRides(
-        pickup: pickupController.text,
-        destination: destinationController.text,
-        seats: selectedSeats,
-        vehicle: selectedVehicle,
-        date: dateStr,
-        timeEpoch: timeEpoch,
-        lat: pickupLat!,
-        lng: pickupLng!,
-        destLat: destLat!,
-        destLng: destLng!,
-        radius: walkableRadius.toInt(),
-        userEmail: widget.userEmail,
-      );
-
-      // Always open the results screen; it shows a friendly empty state
-      // when nothing matches instead of a snackbar on the search form.
-      if (mounted) {
-        setState(() {
-          _searchResults = validRides;
-        });
-      }
-    } on TimeoutException {
-      if (mounted) {
-        ScaffoldMessenger.of(context).clearSnackBars();
-        ScaffoldMessenger.of(context)..clearSnackBars()..showSnackBar(
-          const SnackBar(
-            content: Text("Search timed out. Please try again."),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    } catch (e) {
-      debugPrint("❌ Network Error: $e");
-      if (mounted) {
-        ScaffoldMessenger.of(context).clearSnackBars();
-        ScaffoldMessenger.of(context)..clearSnackBars()..showSnackBar(
-          const SnackBar(
-            content: Text("Network error. Check your connection."),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => isSearching = false);
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-
+    final c = context.c;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: AppBar(
-        backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back, color: Theme.of(context).appBarTheme.iconTheme?.color ?? Colors.white),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text(
-          "Find a Ride",
-          style: TextStyle(color: Theme.of(context).appBarTheme.titleTextStyle?.color ?? Colors.white, fontWeight: FontWeight.bold),
-        ),
-      ),
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 300),
-        transitionBuilder: (Widget child, Animation<double> animation) {
-          final isResults = child.key == const ValueKey('results_view');
-          final slideIn = Tween<Offset>(
-            begin: isResults ? const Offset(1.0, 0.0) : const Offset(-1.0, 0.0),
-            end: Offset.zero,
-          ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic));
-
-          return SlideTransition(position: slideIn, child: child);
-        },
-        child: _searchResults != null
-            ? AvailableRidesScreen(
-                key: const ValueKey('results_view'),
-                initialRides: _searchResults!,
-                userName: widget.userName,
-                userEmail: widget.userEmail,
-                selectedSeats: selectedSeats,
-                pickupLat: pickupLat!,
-                pickupLng: pickupLng!,
-                destLat: destLat!,
-                destLng: destLng!,
-                pickupLocation: pickupController.text,
-                destination: destinationController.text,
-                onBack: () => setState(() => _searchResults = null),
-                onRefresh: startSearch,
-              )
-            : SingleChildScrollView(
-                key: const ValueKey('search_form'),
-                padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Theme.of(context).cardColor,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Theme.of(context).dividerColor),
-              ),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Column(
+      body: Column(
+        children: [
+          const TopBar(title: 'Find a ride'),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(kGutter, 0, kGutter, 12),
+              children: [
+                RouteCard(
+                  from: _from,
+                  to: _to,
+                  locating: _locating && _from == null,
+                  onFrom: () => _ask(from: true),
+                  onTo: () => _ask(from: false),
+                  onFromMap: () => _ask(from: true, map: true),
+                  onToMap: () => _ask(from: false, map: true),
+                  onSwap: () => setState(() {
+                    final from = _from;
+                    _from = _to;
+                    _to = from;
+                    _locating = false;
+                  }),
+                ),
+                const SizedBox(height: 12),
+                WhenRow(leave: _leave, onTap: _when),
+                const SizedBox(height: 12),
+                RCard(
+                  padding: const EdgeInsets.fromLTRB(16, 11, 14, 11),
+                  child: Row(
                     children: [
-                      AddressSearchWidget(
-                        controller: pickupController,
-                        hintText: "Your Pickup Location",
-                        prefixIcon: Icons.location_on_outlined,
-                        iconColor: Colors.green,
-                        onMapTap: () async {
-                          final initial = (pickupLat != null && pickupLng != null)
-                              ? LatLng(pickupLat!, pickupLng!)
-                              : null;
-                          final result = await Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (context) => MapPickerScreen(initialPosition: initial)),
-                          );
-                          if (result != null && mounted) {
-                            setState(() {
-                              pickupController.text = result['name'];
-                              pickupLat = result['lat'];
-                              pickupLng = result['lng'];
-                            });
-                          }
-                        },
-                        onSelected: (name, lat, lon) {
-                          setState(() {
-                             pickupLat = lat;
-                             pickupLng = lon;
-                          });
-                        },
-                        onEdited: () => pickupLat = pickupLng = null,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Seats', style: T.strong.copyWith(color: c.ink)),
+                            Text('Up to 6', style: T.small.copyWith(color: c.sub)),
+                          ],
+                        ),
                       ),
-                      Divider(height: 1, color: Theme.of(context).dividerColor),
-                      AddressSearchWidget(
-                        controller: destinationController,
-                        hintText: "Your Destination",
-                        prefixIcon: Icons.flag_outlined,
-                        iconColor: Colors.red,
-                        onMapTap: () async {
-                          final initial = (destLat != null && destLng != null)
-                              ? LatLng(destLat!, destLng!)
-                              : (pickupLat != null && pickupLng != null)
-                                  ? LatLng(pickupLat!, pickupLng!)
-                                  : null;
-                          final result = await Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (context) => MapPickerScreen(initialPosition: initial)),
-                          );
-                          if (result != null && mounted) {
-                            setState(() {
-                              destinationController.text = result['name'];
-                              destLat = result['lat'];
-                              destLng = result['lng'];
-                            });
-                          }
-                        },
-                        onSelected: (name, lat, lon) {
-                          setState(() {
-                            destLat = lat;
-                            destLng = lon;
-                          });
-                        },
-                        onEdited: () => destLat = destLng = null,
+                      Stepper2(
+                        value: '$_seats',
+                        onLess: _seats > 1 ? () => setState(() => _seats--) : null,
+                        onMore: _seats < 6 ? () => setState(() => _seats++) : null,
                       ),
                     ],
                   ),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Theme.of(context).dividerColor),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.1),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: _swapLocations,
-                        child: const Padding(
-                          padding: EdgeInsets.all(8.0),
-                          child: Icon(Icons.swap_vert, size: 20),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            const Text(
-              "Search Radius",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                const Text("100m", style: TextStyle(color: Colors.grey)),
-                Expanded(
-                  child: Slider(
-                    value: walkableRadius,
-                    min: 100,
-                    max: 2000,
-                    divisions: 19,
-                    activeColor: Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black,
-                    inactiveColor: Theme.of(context).dividerColor,
-                    label: "${(walkableRadius / 1000).toStringAsFixed(1)} km",
-                    onChanged: (val) {
-                      setState(() {
-                        walkableRadius = val;
-                      });
-                    },
-                  ),
                 ),
-                const Text("2km", style: TextStyle(color: Colors.grey)),
+                const SizedBox(height: 12),
+                _Walk(from: _from?.at, metres: _walk, onChanged: (v) => setState(() => _walk = v)),
               ],
             ),
-            Center(
-              child: RichText(
-                text: TextSpan(
-                  style: const TextStyle(color: Colors.grey),
-                  children: [
-                    const TextSpan(text: "Searching within "),
-                    TextSpan(text: "${(walkableRadius / 1000).toStringAsFixed(1)} km"),
-                    const TextSpan(text: " of your radius"),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-
-
-            const Text(
-              "Schedule",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                _buildScheduleCard("Now", "Leave right away", Icons.flash_on, !_scheduleLater, () => setState(() {
-                  _scheduleLater = false;
-                  _selectedDate = null;
-                  _selectedTime = null;
-                })),
-                _buildScheduleCard("Later", _laterSubtitle(), Icons.event, _scheduleLater, () => _selectLater(context)),
-              ],
-            ),
-            const SizedBox(height: 30),
-
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  "Seats Needed",
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                Text(
-                  "Max: ${getMaxSeats()}",
-                  style: const TextStyle(color: Colors.grey),
-                ),
-              ],
-            ),
-            const SizedBox(height: 15),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: List.generate(getMaxSeats(), (index) {
-                int seats = index + 1;
-                return GestureDetector(
-                  onTap: () => setState(() => selectedSeats = seats),
-                  child: Container(
-                    width: 60,
-                    height: 60,
-                    decoration: BoxDecoration(
-                      color: selectedSeats == seats
-                          ? (Theme.of(context).brightness == Brightness.dark ? const Color(0xFF2C2C2C) : Colors.black)
-                          : Theme.of(context).cardColor,
-                      borderRadius: BorderRadius.circular(15),
-                      border: Border.all(
-                        color: selectedSeats == seats ? Colors.white : Colors.transparent,
-                        width: 2.0,
-                      ),
-                    ),
-                    child: Center(
-                      child: Text(
-                        "$seats",
-                        style: TextStyle(
-                          color: selectedSeats == seats
-                              ? Colors.white
-                              : Theme.of(context).textTheme.bodyLarge?.color,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }),
-            ),
-
-            const SizedBox(height: 40),
-            SizedBox(
-              width: double.infinity,
-              height: 60,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF2C2C2C) : Colors.black,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(30),
-                  ),
-                ),
-                onPressed: isSearching ? null : startSearch,
-                child: isSearching
-                    ? const CircularProgressIndicator(color: Colors.white)
-                    : const Text(
-                        "Search Rides",
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+          Foot(child: RButton('Search rides', onTap: _search)),
+        ],
       ),
     );
   }
 }
 
+/// How far to walk to the pickup, shown on the map around it.
+class _Walk extends StatefulWidget {
+  const _Walk({required this.from, required this.metres, required this.onChanged});
+  final LatLng? from;
+  final double metres;
+  final ValueChanged<double> onChanged;
 
+  @override
+  State<_Walk> createState() => _WalkState();
+}
+
+class _WalkState extends State<_Walk> with TickerProviderStateMixin, MapGlide {
+  static const _height = 158.0;
+
+  /// The circle grows a little on screen while the map zooms out around it.
+  static double _zoomFor(double metres, double latitude) {
+    final shown = 34 + 34 * (metres / 2000); // points on screen
+    return math.log(156543.034 * math.cos(latitude * math.pi / 180) * shown / metres) / math.ln2;
+  }
+
+  @override
+  void didUpdateWidget(_Walk old) {
+    super.didUpdateWidget(old);
+    final at = widget.from;
+    if (at == null || old.from == null) return;
+    if (old.from != at) {
+      glideTo(at, zoom: _zoomFor(widget.metres, at.latitude));
+    } else if (old.metres != widget.metres) {
+      stopGlide();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) glideTo(at, zoom: _zoomFor(widget.metres, at.latitude), duration: Motion.fast);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c, at = widget.from, km = widget.metres / 1000;
+    return RCard(
+      padding: EdgeInsets.zero,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(Corner.card - 1.5),
+        child: Column(
+          children: [
+            AnimatedSize(
+              duration: Motion.base,
+              curve: Motion.out,
+              alignment: Alignment.topCenter,
+              child: at == null
+                  ? const SizedBox(width: double.infinity)
+                  : SizedBox(
+                      height: _height,
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: ExcludeSemantics(
+                              child: FlutterMap(
+                                mapController: map,
+                                options: MapOptions(
+                                  initialCenter: at,
+                                  initialZoom: _zoomFor(widget.metres, at.latitude),
+                                  backgroundColor: MapTiles.blank,
+                                  backgroundGridOptions: null,
+                                  interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
+                                ),
+                                children: [
+                                  const MapTiles(),
+                                  CircleLayer(
+                                    circles: [
+                                      CircleMarker(
+                                        point: at,
+                                        radius: widget.metres,
+                                        useRadiusInMeter: true,
+                                        color: const Color(0x24000000),
+                                        borderColor: Colors.black,
+                                        borderStrokeWidth: 2,
+                                      ),
+                                    ],
+                                  ),
+                                  MarkerLayer(markers: [spotMarker(at, start: true)]),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const Positioned(right: 6, bottom: 0, child: MapCredit()),
+                        ],
+                      ),
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text('Walk to pickup', style: T.strong.copyWith(color: c.ink)),
+                  ),
+                  Text(
+                    km < 1 ? 'Up to ${widget.metres.round()} m' : 'Up to ${km.toStringAsFixed(1)} km',
+                    style: T.of(16, 700, color: c.ink, figures: true),
+                  ),
+                ],
+              ),
+            ),
+            SliderTheme(
+              data: SliderThemeData(
+                trackHeight: 5,
+                activeTrackColor: c.ink,
+                inactiveTrackColor: c.line,
+                activeTickMarkColor: Colors.transparent,
+                inactiveTickMarkColor: Colors.transparent,
+                overlayColor: const Color(0x14000000),
+                thumbColor: c.ink,
+                thumbShape: const _RingThumb(),
+                trackShape: const RoundedRectSliderTrackShape(),
+                padding: const EdgeInsets.symmetric(horizontal: 26),
+              ),
+              child: SizedBox(
+                height: 54,
+                child: Slider(
+                  value: widget.metres,
+                  min: 100,
+                  max: 2000,
+                  divisions: 19,
+                  semanticFormatterCallback: (v) => 'Up to ${v.round()} metres',
+                  onChanged: widget.onChanged,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RingThumb extends SliderComponentShape {
+  const _RingThumb();
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size.square(26);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final r = 13 + 2 * activationAnimation.value;
+    context.canvas.drawCircle(center, r, Paint()..color = sliderTheme.thumbColor!);
+    context.canvas.drawCircle(center, r - 6.5, Paint()..color = const Color(0xFFFFFFFF));
+  }
+}

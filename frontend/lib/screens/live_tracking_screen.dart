@@ -1,1336 +1,981 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/gestures.dart';
-import 'package:socket_io_client/socket_io_client.dart' as io;
-import '../core/socket_service.dart';
-import '../core/utils.dart';
-import '../utils/snackbar_util.dart';
-import 'dart:async';
-import 'dart:math' as math;
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../services/ride_service.dart';
-import '../services/location_service.dart';
-import 'rider_completing_screen.dart';
-import 'driver_completing_screen.dart';
+import '../core/feature_flags.dart';
+import '../core/ride_view.dart';
+import '../core/socket_service.dart';
+import '../core/trip_plan.dart';
 import '../main.dart';
-import '../widgets/live_tracking/animated_marker.dart';
-import '../widgets/live_tracking/ride_status_panel.dart';
-import '../widgets/live_tracking/next_stop_header.dart';
-import '../widgets/live_tracking/weather_chip.dart';
-import '../widgets/themed_map_tile_layer.dart';
+import '../services/location_service.dart';
+import '../services/ride_service.dart';
+import '../ui/controls.dart';
+import '../ui/icons.dart';
+import '../ui/map.dart';
+import '../ui/motion.dart';
+import '../ui/pieces.dart';
+import '../ui/press.dart';
+import '../ui/toast.dart';
+import '../ui/tokens.dart';
+import 'chat_screen.dart';
+import 'driver_completing_screen.dart';
+import 'live_panels.dart';
+import 'rider_completing_screen.dart';
 
+/// One ride, from getting ready to the last stop.
+///
+/// Shows one thing to do at a time. Before the driver starts there is no map
+/// and no GPS; that begins only when the server says the ride has started.
 class LiveTrackingScreen extends StatefulWidget {
-  final bool isDriver;
-  final bool isAlreadyAccepted;
-  final String myName;
-  final String myEmail;
-  final String otherUserName;
+  const LiveTrackingScreen({
+    super.key,
+    required this.rideId,
+    this.isDriver = false,
+    this.myName = 'Me',
+    this.myEmail = '',
+    this.ride,
+  });
   final String rideId;
-  const LiveTrackingScreen({super.key, this.isDriver = false, this.isAlreadyAccepted = false, this.myName = "Me", this.myEmail = "", this.otherUserName = "Group", this.rideId = ""});
+  final bool isDriver;
+  final String myName, myEmail;
+
+  /// What is already known about it, so nothing has to load first.
+  final Map<String, dynamic>? ride;
+
   @override
   State<LiveTrackingScreen> createState() => _LiveTrackingScreenState();
 }
 
-class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
-  final _weatherCenter = ValueNotifier<LatLng?>(null);
-  Timer? _weatherDebounce;
+class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProviderStateMixin, MapGlide {
+  late final String _me = widget.myEmail.trim().toLowerCase();
+  RideView? _ride;
+  bool _failed = false;
 
-  void _updateWeatherArea(MapCamera camera) {
-    _weatherDebounce?.cancel();
-    _weatherDebounce = Timer(const Duration(milliseconds: 650), () {
-      if (!mounted) return;
-      // The ride sheet obscures the lower part of the map.
-      final size = camera.nonRotatedSize;
-      if (size.x <= 0 || size.y <= 0) return;
-      _weatherCenter.value = camera.offsetToCrs(
-        Offset(size.x / 2, size.y * (1 - _sheetExtent.value) / 2),
-      );
-    });
-  }
+  /// What is being sent to the server; one thing at a time.
+  String? _busy;
 
-  late final _sheetExtent = ValueNotifier<double>(widget.isDriver ? 0.32 : 0.25);
+  late final CarTrack _car;
+  LatLng? _carAt, _myAt;
 
-  String get myEmailLower => widget.myEmail.trim().toLowerCase();
-  
-  late io.Socket socket;
-  late bool isAccepted;
-  bool isStarted = false;
+  /// Where the car has been. The last point is where it is driving to now.
+  final _trail = <LatLng>[];
+  final _trailGrew = ValueNotifier(0);
 
-  Map<String, dynamic>? rideData;
-  LatLng? driverPosition;
-  LatLng? myPosition;
-  List<LatLng> routePoints = [];
-  Timer? _routeTimer;
-  Timer? _backgroundSyncTimer;
-  final MapController mapController = MapController();
-  StreamSubscription<Position>? positionStreamSubscription;
-  bool _isNavigatingToCompletion = false;
-  String? _processingActionId;
-  final List<MapEntry<String, void Function(dynamic)>> _socketListeners = [];
-  
-  bool _locationTimedOut = false;
-  Timer? _locationTimeoutTimer;
+  /// Where people waiting for the driver are right now (driver only).
+  final _waitingAt = <String, LatLng>{};
 
-  /// Live positions of passengers waiting for pickup (driver only).
-  final Map<String, LatLng> passengerLivePositions = {};
+  final _road = RoadAhead();
+  int _roadTurn = 0;
+  DateTime _roadAsked = DateTime(0);
+
+  Timer? _roadTimer, _pollTimer;
+  StreamSubscription<Position>? _gps;
+
   /// GPS is only switched on once the driver has started the ride.
-  bool _liveTrackingActive = false;
-  /// True once we have a real GPS fix (never share a fallback position).
-  bool _hasRealFix = false;
-  /// The map follows the car until the user moves it themselves.
-  bool _isFollowing = true;
+  bool _live = false;
 
-  LatLng? get _mapCenter => driverPosition ?? myPosition;
+  /// True once there is a real position. A made-up one is never shared.
+  bool _located = false;
+  bool _gpsOff = false;
 
-  bool get _iAmWaitingForPickup {
-    final me = myEmailLower;
-    final List passengers = rideData?['passengers'] ?? [];
-    final List boarded = rideData?['boardedPassengers'] ?? [];
-    final List dropped = rideData?['droppedPassengers'] ?? [];
-    return passengers.contains(me) && !boarded.contains(me) && !dropped.contains(me);
-  }
+  /// The map follows the ride until someone moves it.
+  final _following = ValueNotifier(true);
+  static const _behind = Color(0xFF9A9A9A);
+  double _panel = 260;
+  String _stepShown = '';
+  bool _leaving = false;
 
   @override
   void initState() {
     super.initState();
-    isAccepted = widget.isDriver || widget.isAlreadyAccepted;
-    initSocket();
-    syncRideStatus();
-    _routeTimer = Timer.periodic(const Duration(seconds: 30), (_) => _fetchRoute());
-    if (kIsWeb) {
-      _backgroundSyncTimer = Timer.periodic(const Duration(seconds: 10), (_) => syncRideStatus());
-    }
-    // No GPS here: location tracking starts in _markStarted(), once the
-    // driver has started the ride.
-
-    // Register reconnect callback so ride status refreshes when socket reconnects on mobile
-    SocketService().addReconnectCallback(_onReconnect);
-  }
-
-  /// Catch up on whatever happened while the connection was down.
-  void _onReconnect() {
-    syncRideStatus();
-    if (!isStarted) return;
-    _requestLivePositions();
-    widget.isDriver ? _shareDriverLocation() : _sharePassengerLocation();
-  }
-
-  void _requestLivePositions() {
-    final event = widget.isDriver ? 'request_passenger_location' : 'request_driver_location';
-    SocketService().socket.emit(event, {'rideId': widget.rideId});
-  }
-
-  /// Called whenever we learn the ride has started. This is the only place
-  /// that turns on GPS and location sharing.
-  void _markStarted() {
-    isStarted = true;
-    if (_liveTrackingActive) return;
-    _liveTrackingActive = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _locationTimeoutTimer?.cancel();
-      _locationTimeoutTimer = Timer(const Duration(seconds: 15), () {
-        if (mounted && _mapCenter == null) setState(() => _locationTimedOut = true);
-      });
-      _initLocationTracking();
-      _requestLivePositions();
-    });
-  }
-
-  void _shareDriverLocation() {
-    if (!widget.isDriver || !isStarted || !_hasRealFix || driverPosition == null) return;
-    SocketService().socket.emit('driver_location_update', {'rideId': widget.rideId, 'lat': driverPosition!.latitude, 'lng': driverPosition!.longitude});
-  }
-
-  void _sharePassengerLocation() {
-    if (widget.isDriver || !isStarted || !_hasRealFix || myPosition == null || !_iAmWaitingForPickup) return;
-    SocketService().socket.emit('passenger_location_update', {'rideId': widget.rideId, 'lat': myPosition!.latitude, 'lng': myPosition!.longitude});
-  }
-
-  Future<void> _initLocationTracking() async {
-    bool allowed = false;
-    try {
-      allowed = await LocationService.ensurePermission();
-    } catch (e) { debugPrint("GPS Error: $e"); }
-    if (!mounted) return;
-    if (!allowed) {
-      _useFallbackPosition();
-      return;
-    }
-
-    positionStreamSubscription?.cancel();
-    // Passengers share their position with the driver only (the server
-    // enforces this) and only until they are picked up.
-    final stream = widget.isDriver ? LocationService.getDriverPositionStream() : LocationService.getPositionStream(distanceFilter: 10);
-    positionStreamSubscription = stream.listen(_onPosition, onError: (e) => debugPrint("GPS Error: $e"));
-
-    // The stream can wait for the phone to move, so also ask for a fix now.
-    final position = await LocationService.getCurrentPosition();
-    if (!mounted || _hasRealFix) return;
-    if (position != null) {
-      _onPosition(position);
-    } else {
-      _useFallbackPosition();
-    }
-  }
-
-  /// Without GPS the driver still gets a map. This position is never shared.
-  /// Passengers get no fallback dot; their map centres on the driver instead.
-  void _useFallbackPosition() {
-    if (!widget.isDriver) return;
-    setState(() => driverPosition = const LatLng(12.9716, 77.5946));
-    Future.delayed(const Duration(milliseconds: 100), () { try { mapController.move(driverPosition!, 15.0); } catch (_) {} });
-  }
-
-  void _onPosition(Position p) {
-    if (!mounted) return;
-    final isFirstFix = !_hasRealFix;
-    _hasRealFix = true;
-    final here = LatLng(p.latitude, p.longitude);
-    setState(() => widget.isDriver ? driverPosition = here : myPosition = here);
-    if (isFirstFix) {
-      Future.delayed(const Duration(milliseconds: 150), () { _fetchRoute(); _fitBounds(); });
-    } else if (widget.isDriver) {
-      _followCar();
-    }
-    widget.isDriver ? _shareDriverLocation() : _sharePassengerLocation();
-  }
-
-  /// Stops still ahead of the car, in driving order.
-  /// Driver: every waiting passenger's pickup and every boarded passenger's
-  /// drop, then the ride's destination.
-  /// Passenger: only their own pickup (until boarded) and their own drop.
-  List<LatLng> _remainingStops() {
-    final data = rideData;
-    if (data == null) return [];
-    LatLng? at(dynamic lat, dynamic lng) =>
-        (lat is num && lng is num) ? LatLng(lat.toDouble(), lng.toDouble()) : null;
-    final List boarded = data['boardedPassengers'] ?? [];
-    final List dropped = data['droppedPassengers'] ?? [];
-    final Map details = (data['riderDetails'] as Map?) ?? {};
-
-    if (!widget.isDriver) {
-      final d = details[myEmailLower];
-      if (d == null || dropped.contains(myEmailLower)) return [];
-      final stops = <LatLng>[];
-      if (!boarded.contains(myEmailLower)) {
-        final pickup = at(d['pickupLat'], d['pickupLng']);
-        if (pickup != null) stops.add(pickup);
-      }
-      final drop = at(d['destLat'], d['destLng']);
-      if (drop != null) stops.add(drop);
-      return stops;
-    }
-
-    final riders = <dynamic>{...(data['passengers'] ?? []), ...boarded};
-    final waypoints = <({num index, bool isPickup, LatLng point})>[];
-    for (final p in riders) {
-      if (dropped.contains(p)) continue;
-      final d = details[p];
-      if (d == null) continue;
-      if (!boarded.contains(p)) {
-        final pickup = at(d['pickupLat'], d['pickupLng']);
-        if (pickup != null) waypoints.add((index: (d['startIndex'] as num?) ?? 0, isPickup: true, point: pickup));
-      }
-      final drop = at(d['destLat'], d['destLng']);
-      if (drop != null) waypoints.add((index: (d['endIndex'] as num?) ?? 9999, isPickup: false, point: drop));
-    }
-    waypoints.sort((a, b) {
-      final cmp = a.index.compareTo(b.index);
-      if (cmp != 0) return cmp;
-      if (a.isPickup == b.isPickup) return 0;
-      return a.isPickup ? 1 : -1; // drop before pickup at the same spot
-    });
-    final stops = waypoints.map((w) => w.point).toList();
-    final dest = at(data['destLat'], data['destLng']);
-    if (dest != null) stops.add(dest);
-    return stops;
-  }
-
-  Future<void> _fetchRoute() async {
-    if (!isStarted || rideData == null) return;
-    final start = driverPosition;
-    if (start == null) return;
-    final stops = _remainingStops();
-    if (stops.isEmpty) return;
-    final points = <List<double>>[
-      [start.longitude, start.latitude],
-      ...stops.map((s) => [s.longitude, s.latitude]),
-    ];
-    try {
-      final route = await LocationService.fetchOsrmRouteVia(points);
-      if (route != null) {
-        final coords = route['geometry']['coordinates'] as List;
-        if (mounted) setState(() => routePoints = coords.map((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble())).toList());
-      }
-    } catch (e) { debugPrint("OSRM Error: $e"); }
-  }
-
-  void _followCar() {
-    if (_isFollowing) _fitBounds();
-  }
-
-  void _fitBounds() {
-    final center = _mapCenter;
-    if (center == null) return;
-    final points = <LatLng>[
-      ?driverPosition,
-      ?myPosition,
-      if (widget.isDriver) ...passengerLivePositions.values,
-      ..._remainingStops().take(3),
-    ];
-
-    try {
-      if (points.length < 2) {
-        mapController.move(center, 15.0);
-        return;
-      }
-      final bounds = LatLngBounds.fromPoints(points);
-      if (bounds.southWest.latitude == bounds.northEast.latitude &&
-          bounds.southWest.longitude == bounds.northEast.longitude) {
-        mapController.move(center, 15.0);
-        return;
-      }
-      mapController.fitCamera(CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(80.0)));
-    } catch (_) {
-      try { mapController.move(center, 15.0); } catch (_) {}
-    }
-  }
-
-  bool _syncInProgress = false;
-
-  /// Pull-to-refresh: always completes so the spinner never hangs,
-  /// even if the network is slow or another sync is already running.
-  Future<void> _pullToRefresh() async {
-    try {
-      await syncRideStatus().timeout(const Duration(seconds: 12));
-    } catch (_) {}
-  }
-
-  Future<void> syncRideStatus() async {
-    if (_syncInProgress) return;
-    _syncInProgress = true;
-    try {
-      if (widget.rideId.isEmpty) return;
-      final data = await RideService.getRideById(widget.rideId);
-      if (!mounted) return;
-
-      if (data['status'] == 'cancelled') {
-        _leaveCancelledRide();
-        return;
-      }
-
-      if (!widget.isDriver &&
-          !(data['passengers'] ?? []).contains(myEmailLower) &&
-          !(data['boardedPassengers'] ?? []).contains(myEmailLower) &&
-          !(data['droppedPassengers'] ?? []).contains(myEmailLower)) {
-        _kickSelfOut();
-        return;
-      }
-      if (!widget.isDriver &&
-          (data['droppedPassengers'] ?? []).contains(myEmailLower)) {
-        
-        bool hasPaid = false;
-        final details = data['riderDetails'];
-        if (details != null && details[myEmailLower] != null) {
-          hasPaid = details[myEmailLower]['paid'] == true;
-        }
-        final List paidPass = data['paidPassengers'] ?? [];
-        if (paidPass.map((e) => e.toString().toLowerCase().trim()).contains(myEmailLower)) {
-          hasPaid = true;
-        }
-
-        if (hasPaid) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).clearSnackBars();
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("You have already paid for this ride.")));
-            Navigator.popUntil(context, (route) => route.isFirst);
-          }
-          return;
-        }
-
-        _triggerPaymentScreen(totalFareOf(details?[myEmailLower]));
-        return;
-      }
-      setState(() {
-        final bool isFirstLoad = rideData == null;
-        rideData = data;
-        if (data['status'] == 'completed') {
-          if (widget.isDriver) {
-            _triggerCompletionScreen();
-          } else {
-            bool hasPaid = false;
-            final details = data['riderDetails'];
-            if (details != null && details[myEmailLower] != null) {
-              hasPaid = details[myEmailLower]['paid'] == true;
-            }
-            final List paidPass = data['paidPassengers'] ?? [];
-            if (paidPass.map((e) => e.toString().toLowerCase().trim()).contains(myEmailLower)) {
-              hasPaid = true;
-            }
-
-            if (hasPaid) {
-              if (mounted) {
-                ScaffoldMessenger.of(context).clearSnackBars();
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("You have already paid for this ride.")));
-                Navigator.popUntil(context, (route) => route.isFirst);
-              }
-              return;
-            }
-
-            _triggerPaymentScreen(totalFareOf(details?[myEmailLower]));
-          }
-          return;
-        }
-        if (data['status'] == 'started') _markStarted();
-        if (isFirstLoad) _fetchRoute();
-      });
-    } catch (e) {
-      debugPrint('syncRideStatus error: $e');
-      if (mounted && rideData == null) {
-         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Network error loading ride data. Please try again.")));
-         Navigator.pop(context);
-      }
-      // Don't rethrow — sync failures should not crash the screen if already loaded
-    } finally {
-      _syncInProgress = false; // ALWAYS reset, even on exception
-    }
-  }
-
-  /// Register a socket listener via SocketService so it survives reconnects.
-  void _on(String event, void Function(dynamic) handler) {
-    SocketService().on(event, handler);
-    _socketListeners.add(MapEntry(event, handler));
-  }
-
-  void _removeAllListeners() {
-    final svc = SocketService();
-    for (final entry in _socketListeners) {
-      svc.off(entry.key, entry.value);
-    }
-    _socketListeners.clear();
-  }
-
-  void initSocket() {
-    _removeAllListeners();
-    final socketService = SocketService();
-    socket = socketService.socket;
-
-    // Set up ALL listeners FIRST before joining the ride, to prevent race conditions
-    // where events arrive before listeners are ready
-    String eventRideId(dynamic data) =>
-        data is Map ? (data['rideId'] ?? '').toString() : '';
-
-    // A passenger opened the map and wants a fresh driver fix.
-    _on('request_driver_location', (data) {
-      if (eventRideId(data) == widget.rideId) _shareDriverLocation();
-    });
-
-    // The driver opened the map and wants a fresh fix from waiting passengers.
-    _on('request_passenger_location', (data) {
-      if (eventRideId(data) == widget.rideId) _sharePassengerLocation();
-    });
-
-    // Driver only: live position of a passenger waiting for pickup.
-    _on('passenger_location_update', (data) {
-      if (data == null || !widget.isDriver) return;
-      final map = SocketService.deepConvertMap(data);
-      if (!mounted || map['rideId'].toString() != widget.rideId) return;
-      final email = (map['email'] ?? '').toString();
-      final lat = map['lat'], lng = map['lng'];
-      if (email.isEmpty || lat is! num || lng is! num) return;
-      setState(() => passengerLivePositions[email] = LatLng(lat.toDouble(), lng.toDouble()));
-    });
-
-    _on('new_ride_request', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted && map['rideId'].toString() == widget.rideId && map['ride'] != null) {
-        setState(() {
-          rideData = SocketService.deepConvertMap(map['ride']);
-        });
-      }
-    });
-
-    _on('ride_accepted', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted && map['rideId'].toString() == widget.rideId && map['ride'] != null) {
-        setState(() {
-          rideData = SocketService.deepConvertMap(map['ride']);
-        });
-      }
-    });
-
-    _on('ride_updated', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted && map['rideId'].toString() == widget.rideId && map['ride'] != null) {
-        setState(() {
-          rideData = SocketService.deepConvertMap(map['ride']);
-        });
-      }
-    });
-
-    _on('passenger_boarded', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted && map['rideId'].toString() == widget.rideId) {
-        passengerLivePositions.remove(map['riderName']?.toString());
-        Future.delayed(const Duration(milliseconds: 100), _fetchRoute);
-        if (map['ride'] != null) {
-          setState(() {
-            rideData = SocketService.deepConvertMap(map['ride']);
-          });
-        } else {
-          syncRideStatus();
-        }
-      }
-    });
-    _on('passenger_dropped', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted && map['rideId'].toString() == widget.rideId) {
-        passengerLivePositions.remove(map['riderName']?.toString());
-        Future.delayed(const Duration(milliseconds: 100), _fetchRoute);
-        if (!widget.isDriver && map['riderName'] == myEmailLower) {
-          final details = map['ride'] is Map ? map['ride']['riderDetails'] : null;
-          _triggerPaymentScreen(totalFareOf(details?[myEmailLower], fallback: (map['fare'] as num?)?.toInt() ?? 0));
-        } else if (map['ride'] != null) {
-          setState(() {
-            rideData = SocketService.deepConvertMap(map['ride']);
-          });
-        } else {
-          syncRideStatus();
-        }
-      }
-    });
-    _on('driver_arrived', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted && map['rideId'].toString() == widget.rideId) {
-        if (map['ride'] != null) {
-          setState(() {
-            rideData = SocketService.deepConvertMap(map['ride']);
-            if (map['riderName'] == myEmailLower) {
-              List arrived = List.from(rideData!['arrivedAt'] ?? []);
-              if (!arrived.contains(myEmailLower)) arrived.add(myEmailLower);
-              rideData!['arrivedAt'] = arrived;
-            }
-          });
-        }
-        syncRideStatus();
-        if (!widget.isDriver &&
-            map['riderName'] == myEmailLower &&
-            !(rideData?['boardedPassengers'] ?? []).contains(myEmailLower)) {
-          ScaffoldMessenger.of(context)..clearSnackBars()..showSnackBar(const SnackBar(content: Text("Driver has arrived! Please board."), backgroundColor: Colors.green));
-        }
-      }
-    });
-    _on('ride_started', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted && map['rideId'].toString() == widget.rideId) {
-        setState(() {
-          _markStarted();
-          if (map['ride'] != null) {
-            rideData = SocketService.deepConvertMap(map['ride']);
-          } else {
-            syncRideStatus();
-          }
-        });
-      }
-    });
-    _on('passenger_kicked', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted && map['rideId'].toString() == widget.rideId) {
-        passengerLivePositions.remove(map['kickedUser']?.toString());
-        if (map['ride'] != null) {
-          setState(() {
-            rideData = SocketService.deepConvertMap(map['ride']);
-          });
-        }
-        if (map['kickedUser'] == myEmailLower) {
-          _kickSelfOut();
-        }
-      }
-    });
-    _on('driver_location_update', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted && !widget.isDriver && map['rideId'].toString() == widget.rideId) {
-        bool wasNull = driverPosition == null;
-        setState(() => driverPosition = LatLng((map['lat'] as num).toDouble(), (map['lng'] as num).toDouble()));
-        if (wasNull) {
-          Future.delayed(const Duration(milliseconds: 100), () {
-            _fetchRoute();
-            _fitBounds();
-          });
-        } else {
-          _followCar();
-        }
-      }
-    });
-    _on('passenger_paid', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted && map['rideId'].toString() == widget.rideId) {
-        if (map['ride'] != null) {
-          setState(() {
-            rideData = SocketService.deepConvertMap(map['ride']);
-          });
-        }
-      }
-    });
-    _on('ride_ended', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (mounted) {
-        String id = (map['rideId'] ?? map['_id'] ?? '').toString();
-        if (id == widget.rideId) {
-          final rideMap = map['ride'] != null ? SocketService.deepConvertMap(map['ride']) : null;
-          if (rideMap != null) {
-            setState(() {
-              rideData = rideMap;
-            });
-          }
-          if (widget.isDriver) {
-            _triggerCompletionScreen();
-          } else {
-            if (rideMap != null) {
-              List kicked = List.from(rideMap['kicked'] ?? []);
-              List declined = List.from(rideMap['declined'] ?? []);
-              List passengers = List.from(rideMap['passengers'] ?? []);
-              List boarded = List.from(rideMap['boardedPassengers'] ?? []);
-              List dropped = List.from(rideMap['droppedPassengers'] ?? []);
-              if (kicked.contains(myEmailLower) || declined.contains(myEmailLower) || (!passengers.contains(myEmailLower) && !boarded.contains(myEmailLower) && !dropped.contains(myEmailLower))) {
-                _kickSelfOut();
-                return;
-              }
-            }
-
-            _triggerPaymentScreen(totalFareOf(rideMap?['riderDetails']?[myEmailLower]));
-          }
-        }
-      }
-    });
-    _on('ride_cancelled', (data) {
-      if (data == null) return;
-      final map = SocketService.deepConvertMap(data);
-      if (map['rideId'].toString() == widget.rideId) _leaveCancelledRide();
-    });
-
-    // NOW join the ride room after all listeners are attached
-    socketService.joinRide(widget.rideId);
-  }
-
-  void _leaveCancelledRide() {
-    if (!mounted || _isNavigatingToCompletion) return;
-    _isNavigatingToCompletion = true;
-    final messenger = ScaffoldMessenger.of(context);
-    Navigator.popUntil(context, (route) => route.isFirst);
-    messenger..clearSnackBars()..showSnackBar(const SnackBar(content: Text("Ride cancelled"), backgroundColor: Colors.red));
-  }
-
-  /// The home screen reacts to the same events and may already have opened the
-  /// final screen on top of this one. If not, open it, also when this ride was
-  /// finished before: that is how someone gets back to an unpaid ride.
-  bool get _finalScreenIsOpen =>
-      navigatedRides.contains(widget.rideId) && ModalRoute.of(context)?.isCurrent != true;
-
-  // Driver-only green completion screen
-  void _triggerCompletionScreen() {
-    if (_isNavigatingToCompletion || !mounted) {
-      return;
-    }
-    if (_finalScreenIsOpen) return;
-    navigatedRides.add(widget.rideId);
-    _isNavigatingToCompletion = true;
-    // Delay to ensure dialog is fully closed and context is stable
-    Future.delayed(const Duration(milliseconds: 100), () {
-      if (!mounted) {
-        return;
-      }
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (context) => DriverCompletingScreen(rideId: widget.rideId, initialRideData: rideData)),
-        (route) => route.isFirst
-      );
-    });
-  }
-
-  // Rider payment screen after drop-off
-  void _triggerPaymentScreen(int fareAmount) {
-    if (_isNavigatingToCompletion || !mounted) return;
-    if (_finalScreenIsOpen) return;
-    navigatedRides.add(widget.rideId);
-    _isNavigatingToCompletion = true;
-    Future.delayed(const Duration(milliseconds: 100), () {
-      if (!mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => RiderCompletingScreen(isDriver: false, rideId: widget.rideId, myName: widget.myName, myEmail: widget.myEmail, fareAmount: fareAmount, initialRideData: rideData)),
-        (route) => route.isFirst
-      );
-    });
-  }
-
-  void _kickSelfOut() {
-    // Syncing again must not stack dialogs, and home may already show one.
-    if (_isNavigatingToCompletion || _finalScreenIsOpen) return;
-    _isNavigatingToCompletion = true;
-    navigatedRides.add(widget.rideId);
-    showDialog(context: context, barrierDismissible: false, builder: (_) => AlertDialog(
-      title: const Text("Removed from Ride"), content: const Text("The driver has removed you from this ride."),
-      actions: [TextButton(onPressed: () { Navigator.pop(context); Navigator.popUntil(context, (route) => route.isFirst); }, child: const Text("OK", style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)))],
-    ));
-  }
-
-  /// Say why an action failed and undo the optimistic change on screen.
-  void _showActionError(Object error) {
-    debugPrint(error.toString());
-    if (mounted) SnackbarUtil.show(context, error.toString(), backgroundColor: Colors.red);
-    syncRideStatus();
-  }
-
-  Future<void> driverArriveForPassenger(String name) async {
-    if (_processingActionId != null) return;
-    _processingActionId = name;
-    // Optimistic UI update
-    setState(() {
-      if (rideData != null) {
-        List arrived = List.from(rideData!['arrivedAt'] ?? []);
-        if (!arrived.contains(name)) arrived.add(name);
-        rideData!['arrivedAt'] = arrived;
-      }
-    });
-    try {
-      await RideService.markDriverArrived(widget.rideId, name);
-    } catch (e) { _showActionError(e); } finally {
-      if (mounted) setState(() => _processingActionId = null);
-    }
-  }
-  Future<void> boardRide() async {
-    if (widget.rideId.isEmpty || _processingActionId != null) return;
-    setState(() => _processingActionId = 'board');
-
-    try {
-      await RideService.boardPassenger(widget.rideId, myEmailLower);
-      // Success — socket event 'passenger_boarded' will update UI
-    } catch (e) {
-      _showActionError(e);
-    } finally {
-      if (mounted) setState(() => _processingActionId = null);
-    }
-  }
-
-  void _confirmKickPassenger(String passengerEmail) {
-    String displayName = rideData?['riderDetails']?[passengerEmail]?['riderName'] ?? passengerEmail;
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text("Kick Passenger"),
-        content: Text("Are you sure you want to kick out $displayName?"),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text("Cancel", style: TextStyle(color: Colors.black)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () {
-              Navigator.pop(context);
-              kickPassenger(passengerEmail);
-            },
-            child: const Text("Confirm", style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> kickPassenger(String name) async {
-    if (_processingActionId != null) return;
-    _processingActionId = name;
-    // Optimistic UI update
-    setState(() {
-      if (rideData != null) {
-        for (final key in ['passengers', 'boardedPassengers', 'arrivedAt']) {
-          rideData![key] = (rideData![key] as List? ?? []).where((p) => p != name).toList();
-        }
-      }
-    });
-    try { 
-      await RideService.kickPassenger(widget.rideId, name);
-    } catch (e) { _showActionError(e); } finally {
-      if (mounted) setState(() => _processingActionId = null);
-    }
-  }
-  Future<void> _executeDropOff(String name) async {
-    if (_processingActionId != null) return;
-    _processingActionId = name;
-    // Optimistic UI update
-    setState(() {
-      if (rideData != null) {
-        rideData!['boardedPassengers'] = (rideData!['boardedPassengers'] as List).where((p) => p != name).toList();
-        rideData!['passengers'] = (rideData!['passengers'] as List).where((p) => p != name).toList();
-        List dropped = List.from(rideData!['droppedPassengers'] ?? []);
-        if (!dropped.contains(name)) dropped.add(name);
-        rideData!['droppedPassengers'] = dropped;
-      }
-    });
-    try { await RideService.dropOffPassenger(widget.rideId, name); } catch (e) { _showActionError(e); } finally {
-      if (mounted) setState(() => _processingActionId = null);
-    }
-  }
-
-  Future<void> dropOffPassenger(String passengerEmail) async {
-    String displayName = rideData?['riderDetails']?[passengerEmail]?['riderName'] ?? passengerEmail;
-    final int fare = totalFareOf(rideData?['riderDetails']?[passengerEmail]);
-    showDialog(context: context, builder: (_) => AlertDialog(
-      title: Text("Drop-off $displayName"), content: Text("Collect ₹$fare from $displayName."),
-      actions: [TextButton(onPressed: () { Navigator.pop(context); _executeDropOff(passengerEmail); }, child: const Text("Confirm Drop-off", style: TextStyle(color: Colors.green)))],
-    ));
-  }
-
-  Future<void> endRide() async {
-    if (widget.rideId.isEmpty || _processingActionId != null) return;
-    List activePassengers = ((rideData?['passengers'] ?? []) as List).where((p) => !(rideData?['droppedPassengers'] ?? []).contains(p)).toList();
-    List boardedPassengers = rideData?['boardedPassengers'] ?? [];
-    bool canEnd = false;
-    String pref = rideData?['routePreference'] ?? 'flexible';
-    if (pref == 'nonstop') {
-      List unboarded = activePassengers.where((p) => !boardedPassengers.contains(p)).toList();
-      canEnd = unboarded.isEmpty;
-    } else {
-      canEnd = activePassengers.isEmpty && boardedPassengers.isEmpty;
-    }
-    if (!canEnd) { 
-      if (mounted) {
-        ScaffoldMessenger.of(context).clearSnackBars();
-        ScaffoldMessenger.of(context)..clearSnackBars()..showSnackBar(const SnackBar(content: Text("Cannot end trip. Passengers still active."), backgroundColor: Colors.red));
-      }
-      return; 
-    }
-
-    if (boardedPassengers.isNotEmpty) {
-      int totalFare = 0;
-      List<String> details = [];
-      for (var p in boardedPassengers) {
-        String pEmail = p.toString();
-        String displayName = rideData?['riderDetails']?[pEmail]?['riderName'] ?? pEmail;
-        final int fare = totalFareOf(rideData?['riderDetails']?[pEmail]);
-        totalFare += fare;
-        details.add("$displayName: ₹$fare");
-      }
-      
-      bool? confirm = await showDialog<bool>(
-        context: context, 
-        builder: (_) => AlertDialog(
-          title: const Text("End Ride & Collect Fare"), 
-          content: Text("Collect a total of ₹$totalFare.\n\n${details.join('\n')}"),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text("Cancel")),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true), 
-              child: const Text("Confirm", style: TextStyle(color: Colors.green))
-            )
-          ],
-        )
-      );
-      if (confirm != true) return;
-    }
-
-    setState(() => _processingActionId = 'end');
-    
-    try {
-      final updatedRide = await RideService.endRide(widget.rideId);
-      if (mounted) {
-        setState(() {
-          rideData = updatedRide;
-        });
-        _triggerCompletionScreen();
-      }
-    } catch (e) {
-      _showActionError(e);
-    } finally {
-      if (mounted) setState(() => _processingActionId = null);
-    }
-  }
-  Future<void> startRide() async { 
-    if (widget.rideId.isEmpty || _processingActionId != null) return;
-    setState(() => _processingActionId = 'start');
-    try {
-      // Not optimistic: GPS turns on only after the server confirms the start.
-      await RideService.startRide(widget.rideId);
-      if (mounted) {
-        setState(() {
-          if (rideData != null) rideData!['status'] = 'started';
-          _markStarted();
-        });
-      }
-    } catch (e) {
-      _showActionError(e);
-    } finally {
-      if (mounted) setState(() => _processingActionId = null);
-    }
-  }
-
-  // Returns {title, address, lat, lng} for the next stop header
-  Map<String, dynamic> _getNextStopInfo() {
-    if (rideData == null || !isStarted) return {"title": "Start ride to see stops", "address": "", "lat": null, "lng": null};
-    
-    String? pref = rideData?['routePreference'];
-    if (pref == 'nonstop') {
-      return {"title": "Final Destination", "address": rideData?['destination'] ?? "", "lat": rideData?['destLat'], "lng": rideData?['destLng']};
-    }
-
-    List<Map<String, dynamic>> wps = [];
-    for (var p in (rideData!['passengers'] ?? [])) {
-      final d = rideData!['riderDetails']?[p];
-      if (d != null) {
-        wps.add({"type": "pickup", "passenger": p, "index": d['startIndex'] ?? 0, "location": d['pickupLocation'] ?? "Pickup", "lat": d['pickupLat'], "lng": d['pickupLng']});
-        wps.add({"type": "dropoff", "passenger": p, "index": d['endIndex'] ?? 9999, "location": d['destination'] ?? "Drop-off", "lat": d['destLat'], "lng": d['destLng']});
-      }
-    }
-    for (var p in (rideData!['boardedPassengers'] ?? [])) {
-      if ((rideData!['passengers'] ?? []).contains(p)) continue; // already added
-      final d = rideData!['riderDetails']?[p];
-      if (d != null) {
-        wps.add({"type": "dropoff", "passenger": p, "index": d['endIndex'] ?? 9999, "location": d['destination'] ?? "Drop-off", "lat": d['destLat'], "lng": d['destLng']});
-      }
-    }
-    wps.sort((a, b) {
-      int cmp = (a['index'] as num).compareTo(b['index'] as num);
-      if (cmp != 0) return cmp;
-      if (a['type'] == 'dropoff' && b['type'] == 'pickup') return -1;
-      if (a['type'] == 'pickup' && b['type'] == 'dropoff') return 1;
-      return 0;
-    });
-    
-    int totalSeats = (rideData!['totalSeats'] as num?)?.toInt() ?? 4;
-    int currentlyOccupied = 0;
-    for (String p in (rideData!['boardedPassengers'] ?? [])) {
-      currentlyOccupied += (rideData!['riderDetails']?[p]?['seats'] as num?)?.toInt() ?? 1;
-    }
-
-    for (var wp in wps) {
-      String p = wp['passenger'];
-      if (wp['type'] == 'pickup' && pref != 'shared_start' && !(rideData!['boardedPassengers'] ?? []).contains(p) && !(rideData!['droppedPassengers'] ?? []).contains(p)) {
-        int seatsNeeded = (rideData!['riderDetails']?[p]?['seats'] as num?)?.toInt() ?? 1;
-        if (currentlyOccupied + seatsNeeded <= totalSeats) {
-          String displayName = rideData?['riderDetails']?[p]?['riderName'] ?? p;
-          return {"title": "$displayName's Pickup", "address": wp['location'], "lat": wp['lat'], "lng": wp['lng']};
-        }
-      }
-      if (wp['type'] == 'dropoff' && (rideData!['boardedPassengers'] ?? []).contains(p)) {
-        String displayName = rideData?['riderDetails']?[p]?['riderName'] ?? p;
-        return {"title": "$displayName's Drop", "address": wp['location'], "lat": wp['lat'], "lng": wp['lng']};
-      }
-    }
-    
-    return {"title": "Final Destination", "address": rideData?['destination'] ?? "", "lat": rideData?['destLat'], "lng": rideData?['destLng']};
-  }
-
-  /// Opens the next stop location in an external map app (Google Maps / Apple Maps).
-  Future<void> _openInMaps(double? lat, double? lng, String address) async {
-    if (lat == null || lng == null) {
-      // Fallback: use address string for search
-      if (address.isEmpty) {
-        if (mounted) ScaffoldMessenger.of(context)..clearSnackBars()..showSnackBar(const SnackBar(content: Text("No location data available"), backgroundColor: Colors.orange));
-        return;
-      }
-      final encoded = Uri.encodeComponent(address);
-      final Uri fallbackUrl = Uri.parse('https://www.google.com/maps/search/?api=1&query=$encoded');
-      if (await canLaunchUrl(fallbackUrl)) {
-        await launchUrl(fallbackUrl, mode: LaunchMode.externalApplication);
-      }
-      return;
-    }
-
-    // On web or any platform: open Google Maps directions URL (works everywhere)
-    final webUrl = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$lat,$lng');
-    if (await canLaunchUrl(webUrl)) {
-      await launchUrl(webUrl, mode: LaunchMode.externalApplication);
-    } else {
-      // Absolute fallback — try without canLaunchUrl check
-      await launchUrl(webUrl);
-    }
+    _car = CarTrack(this)..addListener(() => _road.follow(_car.at!));
+    if (widget.ride != null) _ride = RideView(widget.ride!);
+    _listen();
+    if (_ride?.started ?? false) _start();
+    _sync();
+    _roadTimer = Timer.periodic(const Duration(seconds: 30), (_) => _findRoad());
+    if (kIsWeb) _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => _sync());
+    SocketService().addReconnectCallback(_reconnected);
   }
 
   @override
   void dispose() {
-    _weatherDebounce?.cancel();
-    _weatherCenter.dispose();
-    _sheetExtent.dispose();
-    _locationTimeoutTimer?.cancel();
-    _routeTimer?.cancel();
-    _backgroundSyncTimer?.cancel();
-    positionStreamSubscription?.cancel();
-    SocketService().removeReconnectCallback(_onReconnect);
-    _removeAllListeners();
+    _roadTimer?.cancel();
+    _pollTimer?.cancel();
+    _gps?.cancel();
+    _car.dispose();
+    _road.dispose();
+    _following.dispose();
+    _trailGrew.dispose();
+    SocketService().removeReconnectCallback(_reconnected);
+    for (final h in _heard) {
+      SocketService().off(h.key, h.value);
+    }
     SocketService().leaveRide(widget.rideId);
     super.dispose();
   }
 
+  // ── News from the server ──────────────────────────────────────────────────
+
+  final _heard = <MapEntry<String, void Function(dynamic)>>[];
+
+  void _on(String event, void Function(Map<String, dynamic>) hear) {
+    void handler(dynamic data) {
+      if (data is! Map || !mounted) return;
+      final m = SocketService.deepConvertMap(data);
+      if ((m['rideId'] ?? m['_id'] ?? '').toString() == widget.rideId) hear(m);
+    }
+
+    SocketService().on(event, handler);
+    _heard.add(MapEntry(event, handler));
+  }
+
+  /// Shows the ride that came with the news, or asks for it.
+  void _take(Map<String, dynamic> m) {
+    if (m['ride'] is! Map || m['publicView'] == true) {
+      _sync();
+      return;
+    }
+    setState(() => _ride = RideView(SocketService.deepConvertMap(m['ride'])));
+    _newStep();
+  }
+
+  void _listen() {
+    // Everything is listened to before joining, so nothing is missed
+    _on('request_driver_location', (_) => _shareCar());
+    _on('request_passenger_location', (_) => _shareMe());
+    _on('passenger_location_update', (m) {
+      final who = (m['email'] ?? '').toString(), lat = m['lat'], lng = m['lng'];
+      if (!widget.isDriver || who.isEmpty || lat is! num || lng is! num) return;
+      setState(() => _waitingAt[who] = LatLng(lat.toDouble(), lng.toDouble()));
+    });
+    _on('driver_location_update', (m) {
+      final lat = m['lat'], lng = m['lng'];
+      if (!widget.isDriver && lat is num && lng is num) _moveCar(LatLng(lat.toDouble(), lng.toDouble()));
+    });
+    for (final e in ['new_ride_request', 'ride_accepted', 'ride_updated', 'passenger_paid']) {
+      _on(e, _take);
+    }
+    _on('ride_started', (m) {
+      _start();
+      _take(m);
+    });
+    _on('passenger_boarded', (m) {
+      _waitingAt.remove(m['riderName']?.toString());
+      _take(m);
+      _findRoad();
+    });
+    _on('passenger_dropped', (m) {
+      _waitingAt.remove(m['riderName']?.toString());
+      if (!widget.isDriver && m['riderName'] == _me) {
+        if (m['ride'] is Map) _ride = RideView(SocketService.deepConvertMap(m['ride']));
+        return _pay(fallback: (m['fare'] as num?)?.toInt() ?? 0);
+      }
+      _take(m);
+      _findRoad();
+    });
+    _on('driver_arrived', (m) {
+      _take(m);
+      if (widget.isDriver || m['riderName'] != _me || (_ride?.boarded.contains(_me) ?? false)) return;
+      HapticFeedback.heavyImpact();
+      Toast.good(context, '${firstName(_ride?.driverName ?? 'Your driver')} is here');
+    });
+    _on('passenger_kicked', (m) {
+      _waitingAt.remove(m['kickedUser']?.toString());
+      if (m['kickedUser'] == _me) return _removed();
+      _take(m);
+    });
+    _on('ride_cancelled', (_) => _cancelled());
+    _on('ride_ended', (m) {
+      if (m['ride'] is Map) setState(() => _ride = RideView(SocketService.deepConvertMap(m['ride'])));
+      if (widget.isDriver) return _finished();
+      if (m['ride'] is Map && !_ride!.isAboard(_me)) return _removed();
+      _pay();
+    });
+    SocketService().joinRide(widget.rideId);
+  }
+
+  /// Catches up on whatever happened while the connection was down.
+  void _reconnected() {
+    _sync();
+    if (!_live) return;
+    _askPositions();
+    widget.isDriver ? _shareCar() : _shareMe();
+  }
+
+  bool _syncing = false;
+
+  Future<void> _sync() async {
+    if (_syncing || widget.rideId.isEmpty) return;
+    _syncing = true;
+    try {
+      final r = RideView(await RideService.getRideById(widget.rideId));
+      if (!mounted) return;
+      if (r.cancelled) return _cancelled();
+      if (!widget.isDriver) {
+        if (!r.isAboard(_me)) return _removed();
+        if (r.dropped.contains(_me) || r.finished) {
+          _ride = r;
+          if (r.hasPaid(_me)) {
+            Toast.say(context, 'You’ve already paid for this ride');
+            return Navigator.popUntil(context, (route) => route.isFirst);
+          }
+          return _pay();
+        }
+      }
+      final first = _ride == null;
+      setState(() {
+        _ride = r;
+        _failed = false;
+      });
+      if (widget.isDriver && r.finished) return _finished();
+      if (r.started) _start();
+      if (first) _findRoad();
+      _newStep();
+    } catch (e) {
+      debugPrint('Ride did not load: $e');
+      if (mounted && _ride == null) setState(() => _failed = true);
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  // ── Where everyone is ─────────────────────────────────────────────────────
+
+  /// The only place that turns on GPS and sharing.
+  void _start() {
+    if (_live) return;
+    _live = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _findMe();
+      _askPositions();
+      _findRoad();
+      _frame();
+    });
+  }
+
+  void _askPositions() => SocketService().socket.emit(
+    widget.isDriver ? 'request_passenger_location' : 'request_driver_location',
+    {'rideId': widget.rideId},
+  );
+
+  void _shareCar() {
+    if (!widget.isDriver || !_live || !_located || _carAt == null) return;
+    SocketService().socket.emit('driver_location_update', {
+      'rideId': widget.rideId,
+      'lat': _carAt!.latitude,
+      'lng': _carAt!.longitude,
+    });
+  }
+
+  bool get _waiting {
+    final r = _ride;
+    return r != null && r.passengers.contains(_me) && !r.boarded.contains(_me) && !r.dropped.contains(_me);
+  }
+
+  /// Riders share where they are with their driver only (the server makes sure
+  /// of that), and only until they are picked up.
+  void _shareMe() {
+    if (widget.isDriver || !_live || !_located || _myAt == null || !_waiting) return;
+    SocketService().socket.emit('passenger_location_update', {
+      'rideId': widget.rideId,
+      'lat': _myAt!.latitude,
+      'lng': _myAt!.longitude,
+    });
+  }
+
+  Future<void> _findMe() async {
+    var allowed = false;
+    try {
+      allowed = await LocationService.ensurePermission();
+    } catch (e) {
+      debugPrint('GPS: $e');
+    }
+    if (!mounted) return;
+    setState(() => _gpsOff = !allowed);
+    if (!allowed) return;
+    _gps?.cancel();
+    _gps =
+        (widget.isDriver
+                ? LocationService.getDriverPositionStream()
+                : LocationService.getPositionStream(distanceFilter: 10))
+            .listen(_here, onError: (Object e) => debugPrint('GPS: $e'));
+    // The stream can wait for the phone to move, so also ask right away
+    final p = await LocationService.getCurrentPosition();
+    if (p != null && mounted && !_located) _here(p);
+  }
+
+  void _here(Position p) {
+    if (!mounted) return;
+    _located = true;
+    final at = LatLng(p.latitude, p.longitude);
+    if (widget.isDriver) {
+      _moveCar(at);
+      _shareCar();
+    } else {
+      final first = _myAt == null;
+      setState(() => _myAt = at);
+      if (first) _frame();
+      _shareMe();
+    }
+  }
+
+  void _moveCar(LatLng at) {
+    final first = _carAt == null;
+    _carAt = at;
+    _car.moveTo(at, calm: Motion.calm(context));
+    if (_trail.isEmpty || const Distance()(_trail.last, at) > 8) _trail.add(at);
+    _trailGrew.value++;
+    if (_trail.length > 900) _trail.removeRange(0, 300);
+    if (first) {
+      setState(() {});
+      _findRoad();
+    } else if (!_road.isEmpty &&
+        !_road.follow(at) &&
+        DateTime.now().difference(_roadAsked) > const Duration(seconds: 10)) {
+      _findRoad(); // took another way
+    }
+    if (_following.value) _frame();
+  }
+
+  List<LatLng> get _stops {
+    final r = _ride;
+    if (r == null) return const [];
+    return widget.isDriver ? TripPlan.ahead(r) : TripPlan.aheadFor(r, _me);
+  }
+
+  Future<void> _findRoad() async {
+    if (!_live || _ride == null) return;
+    final points = [?_carAt, ..._stops];
+    if (points.length < 2) return;
+    final turn = ++_roadTurn;
+    _roadAsked = DateTime.now();
+    final route = await LocationService.fetchOsrmRouteVia([
+      for (final p in points) [p.longitude, p.latitude],
+    ], overview: 'full');
+    if (!mounted || turn != _roadTurn || route == null) return;
+    _road.show([
+      for (final c in route['geometry']['coordinates'] as List)
+        LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()),
+    ], _car.at);
+  }
+
+  // ── The map ───────────────────────────────────────────────────────────────
+
+  /// Brings what matters now into view, above the panel.
+  void _frame() {
+    if (!_live || !mounted) return;
+    final r = _ride;
+    LatLng? goal;
+    if (r != null) {
+      goal = widget.isDriver ? (TripPlan.of(r).current?.at ?? _stops.lastOrNull) : _stops.firstOrNull;
+    }
+    final points = [?_carAt, ?goal, if (!widget.isDriver && _waiting) ?_myAt];
+    if (points.isEmpty) return;
+    final top = MediaQuery.paddingOf(context).top;
+    glideFit(points, padding: EdgeInsets.fromLTRB(64, top + 84, 64, _panel + 84), maxZoom: 15.8);
+  }
+
+  /// When the thing to do changes, the map looks at it again.
+  void _newStep() {
+    final r = _ride;
+    if (r == null || !_live) return;
+    final p = TripPlan.of(r);
+    final step = widget.isDriver
+        ? '${p.step}${p.current?.who.email}'
+        : '${r.rider(_me).arrived}${r.rider(_me).boarded}';
+    if (step == _stepShown) return;
+    _stepShown = step;
+    _following.value = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _frame());
+  }
+
+  Future<void> _directions(LatLng? at, String place) async {
+    final to = at == null ? Uri.encodeComponent(place) : '${at.latitude},${at.longitude}';
+    if (to.isEmpty) return Toast.bad(context, 'There’s no address for this stop.');
+    await launchUrl(
+      Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$to'),
+      mode: LaunchMode.externalApplication,
+    );
+  }
+
+  // ── What the buttons do ───────────────────────────────────────────────────
+
+  /// Sends one thing to the server. With [ahead] the screen already shows the
+  /// result; if it fails, the real state comes back.
+  Future<bool> _do(String what, Future<void> Function() send, {void Function(Map<String, dynamic> raw)? ahead}) async {
+    final r = _ride;
+    if (_busy != null || r == null) return false;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _busy = what;
+      if (ahead != null) {
+        final raw = {...r.raw};
+        for (final k in ['passengers', 'boardedPassengers', 'droppedPassengers', 'arrivedAt']) {
+          raw[k] = [...(raw[k] as List? ?? const [])];
+        }
+        ahead(raw);
+        _ride = RideView(raw);
+      }
+    });
+    if (ahead != null) _newStep();
+    try {
+      await send();
+      return true;
+    } catch (e) {
+      debugPrint('$what: $e');
+      if (mounted) Toast.bad(context, e.toString());
+      _sync();
+      return false;
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _startRide() async {
+    if (!await _do('start', () => RideService.startRide(widget.rideId)) || !mounted) return;
+    // Not before the server agrees: this is what turns GPS on
+    setState(() => _ride = RideView({..._ride!.raw, 'status': 'started'}));
+    _start();
+    _sync();
+  }
+
+  void _arrive(Rider who) => _do(
+    'arrive',
+    () => RideService.markDriverArrived(widget.rideId, who.email),
+    ahead: (raw) => (raw['arrivedAt'] as List).add(who.email),
+  );
+
+  void _board(Rider who) => _do(
+    'board',
+    () => RideService.boardPassenger(widget.rideId, who.email),
+    ahead: (raw) {
+      (raw['boardedPassengers'] as List).add(who.email);
+      (raw['arrivedAt'] as List).remove(who.email);
+    },
+  );
+
+  Future<void> _drop(Rider who) async {
+    if (await askCollect(context, who) != true || !mounted) return;
+    _do(
+      'drop',
+      () => RideService.dropOffPassenger(widget.rideId, who.email),
+      ahead: (raw) {
+        (raw['boardedPassengers'] as List).remove(who.email);
+        (raw['passengers'] as List).remove(who.email);
+        (raw['droppedPassengers'] as List).add(who.email);
+      },
+    );
+  }
+
+  Future<void> _remove(Rider who, {bool missing = false}) async {
+    final name = firstName(who.name);
+    final yes = await confirm(
+      context,
+      title: missing ? 'Go without $name?' : 'Remove $name?',
+      text: missing
+          ? '$name loses the seat and is told that you left. Try the chat first.'
+          : '$name loses the seat and is told right away.',
+      yes: 'Remove $name',
+      no: missing ? 'Keep waiting' : 'Go back',
+      danger: true,
+    );
+    if (!yes || !mounted) return;
+    _do(
+      'remove',
+      () => RideService.kickPassenger(widget.rideId, who.email),
+      ahead: (raw) {
+        for (final k in ['passengers', 'boardedPassengers', 'arrivedAt']) {
+          (raw[k] as List).remove(who.email);
+        }
+      },
+    );
+  }
+
+  Future<void> _finish() async {
+    final aboard = _ride!.riders.where((r) => r.boarded && !r.dropped).toList();
+    if (aboard.isNotEmpty && await askCollectAll(context, aboard) != true) return;
+    if (!mounted) return;
+    Map<String, dynamic>? done;
+    if (!await _do('finish', () async => done = await RideService.endRide(widget.rideId)) || !mounted) return;
+    setState(() => _ride = RideView(done!));
+    _finished();
+  }
+
+  void _chat() => Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => ChatScreen(
+        myName: widget.myName,
+        myEmail: widget.myEmail,
+        otherName: widget.isDriver ? 'Group' : (_ride?.driverName ?? 'Driver'),
+        rideId: widget.rideId,
+      ),
+    ),
+  );
+
+  void _openTrip() => showSheet<void>(
+    context,
+    builder: (_) => TripSheet(
+      ride: () => _ride!,
+      onRemove: (who) {
+        Navigator.pop(context);
+        _remove(who);
+      },
+    ),
+  );
+
+  void _openRider(Rider who) => showSheet<void>(
+    context,
+    builder: (_) => RiderSheet(
+      who: who,
+      onRemove: () {
+        Navigator.pop(context);
+        _remove(who);
+      },
+    ),
+  );
+
+  // ── Ways this screen ends ─────────────────────────────────────────────────
+
+  /// Home hears the same news and may already have opened the last screen on
+  /// top of this one. If not, open it, also when this ride was finished before:
+  /// that is how someone gets back to an unpaid ride.
+  bool get _alreadyOpen => navigatedRides.contains(widget.rideId) && ModalRoute.of(context)?.isCurrent != true;
+
+  void _end(Widget page) {
+    if (_leaving || !mounted || _alreadyOpen) return;
+    navigatedRides.add(widget.rideId);
+    _leaving = true;
+    // After any open sheet has closed
+    Future<void>.delayed(const Duration(milliseconds: 100), () {
+      if (mounted) {
+        Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => page), (route) => route.isFirst);
+      }
+    });
+  }
+
+  void _finished() => _end(DriverCompletingScreen(rideId: widget.rideId, initialRideData: _ride?.raw));
+
+  void _pay({int fallback = 0}) {
+    final fare = _ride?.detailsOf(_me) == null ? fallback : _ride!.rider(_me).fare;
+    _end(
+      RiderCompletingScreen(
+        rideId: widget.rideId,
+        myName: widget.myName,
+        myEmail: widget.myEmail,
+        fareAmount: fare,
+        initialRideData: _ride?.raw,
+      ),
+    );
+  }
+
+  void _cancelled() {
+    if (!mounted || _leaving) return;
+    _leaving = true;
+    Navigator.popUntil(context, (route) => route.isFirst);
+    Toast.say(context, 'This ride was cancelled');
+  }
+
+  void _removed() => unawaited(_sayRemoved());
+
+  Future<void> _sayRemoved() async {
+    // Asking again must not stack sheets, and home may already show this
+    if (_leaving || !mounted || _alreadyOpen) return;
+    _leaving = true;
+    navigatedRides.add(widget.rideId);
+    await showSheet<void>(
+      context,
+      dismissible: false,
+      builder: (ctx) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('You’re no longer on this ride', style: T.heading.copyWith(color: ctx.c.ink)),
+          const SizedBox(height: 8),
+          Text(
+            'The driver removed you. You haven’t been charged, and you can look for another ride.',
+            style: T.of(16, 450, color: ctx.c.sub, height: 1.4),
+          ),
+          const SizedBox(height: 22),
+          RButton('OK', onTap: () => Navigator.pop(ctx)),
+        ],
+      ),
+    );
+    if (mounted) Navigator.popUntil(context, (route) => route.isFirst);
+  }
+
+  // ── On screen ─────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    String driverLabel = widget.isDriver ? "Me (Driver)" : "${widget.otherUserName} (Driver)";
-
-    bool iHaveBoarded = (rideData?['boardedPassengers'] ?? []).contains(myEmailLower);
-    bool iAmArrived = (rideData?['arrivedAt'] ?? []).contains(myEmailLower);
-    bool iAmDropped = (rideData?['droppedPassengers'] ?? []).contains(myEmailLower);
-
-    String statusText;
-    if (isStarted) {
-      if (widget.isDriver) { statusText = "In Progress"; }
-      else { statusText = iHaveBoarded ? "You're in!" : (iAmArrived ? "Board Now!" : "Arriving"); }
-    } else {
-      statusText = widget.isDriver ? "Ready to Start" : "Waiting for driver";
-    }
-
-    int currentlyOccupied = 0;
-    for (var p in (rideData?['boardedPassengers'] ?? [])) { currentlyOccupied += ((rideData?['riderDetails']?[p]?['seats']) ?? 1) as int; }
-    int totalCap = rideData?['totalSeats'] ?? 4;
-
-    // Only count passengers who haven't been dropped
-    List activePassengers = ((rideData?['passengers'] ?? []) as List).where((p) => !(rideData?['droppedPassengers'] ?? []).contains(p)).toList();
-    List boardedPassengers = rideData?['boardedPassengers'] ?? [];
-    bool canEnd = false;
-    String pref = rideData?['routePreference'] ?? 'flexible';
-    if (pref == 'nonstop') {
-      List unboarded = activePassengers.where((p) => !boardedPassengers.contains(p)).toList();
-      canEnd = unboarded.isEmpty;
-    } else {
-      canEnd = activePassengers.isEmpty && boardedPassengers.isEmpty;
-    }
-
-    LatLng? riderPickupPosition;
-    LatLng? riderDestPosition;
-    if (!widget.isDriver && rideData != null) {
-      final details = rideData!['riderDetails']?[myEmailLower];
-      if (details != null) {
-        if (details['pickupLat'] != null && details['pickupLng'] != null && !iHaveBoarded) {
-          riderPickupPosition = LatLng((details['pickupLat'] as num).toDouble(), (details['pickupLng'] as num).toDouble());
-        }
-        if (details['destLat'] != null && details['destLng'] != null) {
-          riderDestPosition = LatLng((details['destLat'] as num).toDouble(), (details['destLng'] as num).toDouble());
-        }
-      }
-    }
-
-    // Driver map: every passenger's pickup (and live position while they wait),
-    // or their drop once they're on board. Passengers never get these.
-    final List<Marker> passengerMarkers = [];
-    if (widget.isDriver && rideData != null) {
-      for (final p in activePassengers) {
-        final d = rideData!['riderDetails']?[p];
-        if (d == null) continue;
-        final name = (d['riderName'] ?? p).toString().split(' ').first;
-        if (!boardedPassengers.contains(p)) {
-          if (d['pickupLat'] is num && d['pickupLng'] is num) {
-            passengerMarkers.add(Marker(
-              point: LatLng((d['pickupLat'] as num).toDouble(), (d['pickupLng'] as num).toDouble()),
-              width: 110, height: 66,
-              child: _LabeledPin(label: name, color: Colors.green),
-            ));
-          }
-          final live = passengerLivePositions[p.toString()];
-          if (live != null) {
-            passengerMarkers.add(Marker(point: live, width: 110, height: 46, child: _LiveRiderDot(label: name)));
-          }
-        } else if (d['destLat'] is num && d['destLng'] is num) {
-          passengerMarkers.add(Marker(
-            point: LatLng((d['destLat'] as num).toDouble(), (d['destLng'] as num).toDouble()),
-            width: 110, height: 66,
-            child: _LabeledPin(label: "$name drop", color: Colors.red),
-          ));
-        }
-      }
-    }
-
-    final panel = RideStatusPanel(
-      fullScreen: !isStarted,
-      isDriver: widget.isDriver,
-      isAccepted: isAccepted,
-      isStarted: isStarted,
-      iHaveBoarded: iHaveBoarded,
-      iAmArrived: iAmArrived,
-      iAmDropped: iAmDropped,
-      canEnd: canEnd,
-      otherUserName: widget.otherUserName,
-      statusText: statusText,
-      currentlyOccupied: currentlyOccupied,
-      totalCap: totalCap,
-      rideData: rideData,
-      activePassengers: activePassengers,
-      myName: widget.myName,
-      myEmail: widget.myEmail,
-      rideId: widget.rideId,
-      processingActionId: _processingActionId,
-      onBoardRide: boardRide,
-      onStartRide: startRide,
-      onEndRide: endRide,
-      onDropOffPassenger: dropOffPassenger,
-      onConfirmKickPassenger: _confirmKickPassenger,
-      onDriverArriveForPassenger: driverArriveForPassenger,
+    final r = _ride;
+    return Scaffold(
+      body: Handover(
+        child: r == null
+            ? (_failed
+                  ? RideFailed(key: const ValueKey('failed'), onRetry: _sync)
+                  : const RideLoading(key: ValueKey('loading')))
+            : _live
+            ? KeyedSubtree(key: const ValueKey('live'), child: _map(context, r))
+            : RideLobby(
+                key: const ValueKey('lobby'),
+                ride: r,
+                me: _me,
+                driving: widget.isDriver,
+                starting: _busy == 'start',
+                onRefresh: _sync,
+                onStart: _startRide,
+                onRider: _openRider,
+                onChat: FeatureFlags.showChatButton ? _chat : null,
+              ),
+      ),
     );
+  }
 
-    final center = _mapCenter;
-    final mapButtonBg = isDark ? const Color(0xFF1E1E1E) : Colors.white;
-    final mapButtonFg = isDark ? Colors.white : Colors.black;
-    final mapButtonBorder = isDark ? Border.all(color: Colors.white24) : null;
-
-    // Before the driver starts: full-screen ride panel, no map, no GPS.
-    final Widget lobby = RefreshIndicator(
-      key: const ValueKey('lobby'),
-      onRefresh: _pullToRefresh,
-      child: panel,
-    );
-
-    final Widget live = RefreshIndicator(
-      key: const ValueKey('live'),
-      onRefresh: _pullToRefresh,
-      child: Stack(children: [
-        // 1. Map and markers (Base layer)
+  Widget _map(BuildContext context, RideView r) {
+    final c = context.c, top = MediaQuery.paddingOf(context).top, stops = _stops;
+    final first = _carAt ?? stops.firstOrNull ?? _myAt ?? const LatLng(28.6315, 77.2167);
+    return Stack(
+      children: [
         Positioned.fill(
-          child: center == null
-              ? Center(child: _locationTimedOut
-                  ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      const Icon(Icons.location_off, size: 48, color: Colors.grey),
-                      const SizedBox(height: 16),
-                      Text(widget.isDriver ? 'Could not get location.\nCheck GPS permissions.' : 'Waiting for the driver\'s location…', textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
-                      const SizedBox(height: 16),
-                      ElevatedButton(onPressed: _initLocationTracking, child: const Text('Retry')),
-                    ])
-                  : CircularProgressIndicator(color: isDark ? Colors.white : Colors.black))
-              : FlutterMap(
-                  mapController: mapController,
-                  options: MapOptions(
-                    initialCenter: center,
-                    initialZoom: 15.0,
-                    onMapReady: () => _updateWeatherArea(mapController.camera),
-                    onPositionChanged: (camera, hasGesture) {
-                      if (hasGesture) _isFollowing = false;
-                      _updateWeatherArea(camera);
-                    },
-                  ),
-                  children: [
-                    const ThemedMapTileLayer(),
-                    if (routePoints.isNotEmpty) PolylineLayer(polylines: [Polyline(points: routePoints, strokeWidth: 5.0, color: Colors.blueAccent)]),
-                    MarkerLayer(markers: [
-                      ...passengerMarkers,
-                      if (!widget.isDriver && myPosition != null && !iHaveBoarded) Marker(point: myPosition!, width: 20, height: 20, child: const AnimatedPassengerMarker()),
-                      if (riderPickupPosition != null) Marker(point: riderPickupPosition, width: 40, height: 40, child: const Icon(Icons.location_on, color: Colors.green, size: 40)),
-                      if (riderDestPosition != null) Marker(point: riderDestPosition, width: 40, height: 40, child: const Icon(Icons.location_on, color: Colors.red, size: 40)),
-                      if (driverPosition != null) Marker(point: driverPosition!, width: 120, height: 80, child: AnimatedDriverMarker(driverLabel: driverLabel)),
-                    ]),
+          child: FlutterMap(
+            mapController: map,
+            options: MapOptions(
+              initialCenter: first,
+              initialZoom: 14.5,
+              maxZoom: 19,
+              backgroundColor: MapTiles.blank,
+              backgroundGridOptions: null,
+              onMapReady: () => WidgetsBinding.instance.addPostFrameCallback((_) => _frame()),
+              onPositionChanged: (_, byHand) {
+                if (!byHand) return;
+                stopGlide();
+                _following.value = false;
+              },
+            ),
+            children: [
+              const MapTiles(),
+              ListenableBuilder(
+                listenable: Listenable.merge([_road, _trailGrew]),
+                builder: (context, _) => PolylineLayer(
+                  polylines: [
+                    if (_trail.length > 2) roadLine(_trail.sublist(0, _trail.length - 1), color: _behind),
+                    if (_road.rest.length > 1) roadLine(_road.rest),
                   ],
                 ),
+              ),
+              // Only the short bits next to the car change on every frame
+              ListenableBuilder(
+                listenable: _car,
+                builder: (context, _) => PolylineLayer(
+                  polylines: [
+                    if (_car.at != null && _trail.length > 1)
+                      roadLine([_trail[_trail.length - 2], _car.at!], color: _behind),
+                    if (_car.at != null && _road.rest.isNotEmpty) roadLine([_car.at!, _road.rest.first]),
+                  ],
+                ),
+              ),
+              MarkerLayer(markers: _marks(r)),
+              ListenableBuilder(
+                listenable: _car,
+                builder: (context, _) => MarkerLayer(markers: [if (_car.at != null) carMarker(_car.at!, _car.heading)]),
+              ),
+            ],
+          ),
         ),
-
-        // 2. Pull-to-refresh trigger zone (Transparent overlay at top)
+        const MapVeil(),
         Positioned(
-          top: 0, left: 0, right: 0, height: 150,
-          child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(context).copyWith(
-              dragDevices: { PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad },
-            ),
-            child: ListView(
-              physics: const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-              padding: EdgeInsets.zero,
-              children: [
-                Container(height: 150, color: Colors.transparent),
-              ],
+          left: kGutter,
+          top: top + 8,
+          child: RoundButton(Ic.back, label: 'Back', floating: true, onTap: () => Navigator.maybePop(context)),
+        ),
+        if (_gpsOff)
+          Positioned(
+            left: 78,
+            right: kGutter,
+            top: top + 8,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: _LocationOff(
+                driving: widget.isDriver,
+                onTap: () async {
+                  await Geolocator.openAppSettings();
+                },
+              ),
             ),
           ),
-        ),
-        Positioned(top: 16, left: 16, right: 16, child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                if (widget.isDriver) Builder(builder: (ctx) {
-                  final stopInfo = _getNextStopInfo();
-                  return NextStopHeader(
-                    stopInfo: stopInfo,
-                    isDark: isDark,
-                    onTap: () => _openInMaps(
-                      (stopInfo['lat'] as num?)?.toDouble(),
-                      (stopInfo['lng'] as num?)?.toDouble(),
-                      (stopInfo['address'] as String?) ?? '',
-                    ),
-                  );
-                }),
-              ])),
-              const SizedBox(width: 12),
-              Column(mainAxisSize: MainAxisSize.min, children: [
-                GestureDetector(
-                  onTap: () {
-                    _isFollowing = true;
-                    _fitBounds();
-                  },
-                  child: Container(
-                    width: 40, height: 40,
-                    decoration: BoxDecoration(color: mapButtonBg, shape: BoxShape.circle, border: mapButtonBorder, boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))]),
-                    child: Icon(Icons.my_location, color: mapButtonFg, size: 20),
-                  )
-                ),
-                const SizedBox(height: 12),
-                // Compass button – rotates map to face north
-                if (center != null) GestureDetector(
-                  onTap: () {
-                    try {
-                      mapController.rotate(0);
-                    } catch (_) {}
-                  },
-                  child: Container(
-                    width: 40, height: 40,
-                    decoration: BoxDecoration(
-                      color: mapButtonBg,
-                      shape: BoxShape.circle,
-                      border: mapButtonBorder,
-                      boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))],
-                    ),
-                    child: StreamBuilder<MapEvent>(
-                      stream: mapController.mapEventStream,
-                      builder: (context, snapshot) {
-                        double rotation = 0;
-                        try { rotation = mapController.camera.rotation; } catch (_) {}
-                        // Icons.explore points top-right (45 degrees). We subtract 45 degrees so it points UP when rotation is 0.
-                        return Transform.rotate(
-                          angle: (rotation - 45) * (math.pi / 180),
-                          child: Icon(
-                            Icons.explore,
-                            color: const Color(0xFFE53935),
-                            size: 20,
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, kGutter, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const MapCredit(),
+                    const Spacer(),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        NorthButton(
+                          map: map,
+                          onTap: faceNorth,
+                          icon: RIcon(Ic.compass, size: 22, color: c.ink),
+                        ),
+                        const SizedBox(height: 12),
+                        ValueListenableBuilder(
+                          valueListenable: _following,
+                          builder: (context, on, _) => RoundButton(
+                            Ic.locate,
+                            label: 'Follow the ride',
+                            size: 48,
+                            floating: true,
+                            fill: on ? null : c.accent,
+                            ink: on ? null : c.onAccent,
+                            onTap: () {
+                              _following.value = true;
+                              _frame();
+                            },
                           ),
-                        );
-                      },
+                        ),
+                      ],
                     ),
-                  ),
+                  ],
                 ),
-                    ]),
-            ]),
-          ],
-        )),
-        if (center != null) Positioned.fill(
-          child: LayoutBuilder(builder: (context, bounds) =>
-            ValueListenableBuilder<double>(
-              valueListenable: _sheetExtent,
-              builder: (context, extent, child) => Stack(children: [
-                // The label paints outside the sheet's hit-test bounds.
-                Positioned(
-                  right: 8, bottom: bounds.maxHeight * extent + 2,
-                  child: Semantics(
-                    link: true,
-                    label: '© OpenStreetMap contributors',
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => launchUrl(Uri.parse('https://www.openstreetmap.org/copyright')),
-                      child: const SizedBox(width: 100, height: 24),
-                    ),
+              ),
+              _Sized(
+                onSize: (h) {
+                  if ((h - _panel).abs() < 1) return;
+                  _panel = h;
+                  if (_following.value) WidgetsBinding.instance.addPostFrameCallback((_) => _frame());
+                },
+                child: widget.isDriver ? _driverPanel(r) : _riderPanel(r),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Marker> _marks(RideView r) {
+    if (!widget.isDriver) {
+      final mine = TripPlan.of(r).stops.where((s) => s.who.email == _me);
+      return [
+        for (final s in mine)
+          if (!s.done && s.at != null)
+            s.kind == StopKind.pickup ? tagMarker(s.at!, 'Your pickup') : spotMarker(s.at!, start: false),
+        if (_myAt != null && _waiting) Marker(point: _myAt!, width: 56, height: 56, child: const PersonDot()),
+      ];
+    }
+    final p = TripPlan.of(r), end = TripPlan.ahead(r).lastOrNull;
+    return [
+      if (end != null && end != p.current?.at) spotMarker(end, start: false),
+      for (final s in p.stops)
+        if (!s.done && s.at != null && s != p.current && s.at != end)
+          s.kind == StopKind.pickup
+              ? Marker(
+                  point: s.at!,
+                  width: 34,
+                  height: 34,
+                  child: Avatar(s.who.name, size: 34, ring: Colors.white),
+                )
+              : spotMarker(s.at!, start: false),
+      for (final e in _waitingAt.entries)
+        if (r.passengers.contains(e.key) && !r.boarded.contains(e.key))
+          Marker(point: e.value, width: 56, height: 56, child: const PersonDot()),
+      if (p.current?.at != null)
+        tagMarker(
+          p.current!.at!,
+          p.current!.kind == StopKind.pickup
+              ? firstName(p.current!.who.name)
+              : 'Drop ${firstName(p.current!.who.name)}',
+        ),
+    ];
+  }
+
+  Widget _driverPanel(RideView r) {
+    final p = TripPlan.of(r), s = p.current, who = s?.who, name = who == null ? '' : firstName(who.name);
+    final chat = FeatureFlags.showChatButton ? PanelTool(Ic.chat, 'Chat', _chat) : null;
+    final then = p.next == null
+        ? null
+        : '${p.next!.kind == StopKind.pickup ? 'Pick up' : 'Drop'} ${firstName(p.next!.who.name)} at ${p.next!.place}';
+    final dropped = r.riders.where((x) => x.dropped).toList();
+    final aboard = r.riders.where((x) => x.boarded && !x.dropped).toList();
+    final end = placeName((r.raw['destination'] ?? '').toString());
+
+    return switch (p.step) {
+      DriverStep.goToPickup => StepPanel(
+        id: 'go${who!.email}',
+        plan: p,
+        title: 'Pick up $name',
+        sub: s!.place,
+        tools: [PanelTool(Ic.nav, 'Directions', () => _directions(s.at, who.from)), ?chat],
+        main: 'I’ve arrived',
+        onMain: () => _arrive(who),
+        then: then,
+        onTrip: _openTrip,
+      ),
+      DriverStep.waitForRider => StepPanel(
+        id: 'wait${who!.email}',
+        plan: p,
+        title: 'Waiting for $name',
+        sub: 'They know you’re at ${s!.place}',
+        trailing: const Dots(size: 9),
+        tools: [?chat, PanelTool(Ic.user, 'Not here?', () => _remove(who, missing: true))],
+        main: '$name is in',
+        onMain: () => _board(who),
+        then: then,
+        onTrip: _openTrip,
+      ),
+      DriverStep.dropRider => StepPanel(
+        id: 'drop${who!.email}',
+        plan: p,
+        title: 'Drop off $name',
+        sub: s!.place,
+        trailing: Text(rupees(who.fare), style: T.figure(26, color: context.c.ink)),
+        tools: [PanelTool(Ic.nav, 'Directions', () => _directions(s.at, who.to)), ?chat],
+        main: 'Drop off $name',
+        onMain: () => _drop(who),
+        then: then,
+        onTrip: _openTrip,
+      ),
+      DriverStep.driveToEnd => StepPanel(
+        id: 'end',
+        plan: p,
+        title: 'Drive to $end',
+        sub: aboard.length == 1
+            ? '${firstName(aboard.first.name)} is in the car'
+            : 'All ${aboard.length} riders are in the car',
+        trailing: Text(rupees(aboard.fold(0, (n, x) => n + x.fare)), style: T.figure(26, color: context.c.ink)),
+        tools: [
+          PanelTool(
+            Ic.nav,
+            'Directions',
+            () => _directions(_stops.lastOrNull, (r.raw['destination'] ?? '').toString()),
+          ),
+          ?chat,
+        ],
+        main: 'We’re there',
+        busy: _busy == 'finish',
+        onMain: _finish,
+        onTrip: _openTrip,
+      ),
+      DriverStep.finish => StepPanel(
+        id: 'finish',
+        plan: p,
+        title: dropped.isEmpty ? 'Nobody left to drive' : 'That’s everyone',
+        sub: dropped.isEmpty
+            ? 'You can finish this ride'
+            : '${dropped.length} rider${dropped.length == 1 ? '' : 's'} dropped off',
+        below: dropped.isEmpty
+            ? null
+            : Row(
+                children: [
+                  Expanded(
+                    child: Text('You collected', style: T.body.copyWith(color: context.c.sub)),
                   ),
-                ),
-                Positioned(
-                  bottom: bounds.maxHeight * extent + 28,
-                  left: 12, right: 12,
-                  child: Align(
-                    alignment: widget.isDriver ? Alignment.bottomLeft : Alignment.bottomRight,
-                    child: ValueListenableBuilder<LatLng?>(
-                      valueListenable: _weatherCenter,
-                      builder: (_, area, _) => WeatherChip(location: area),
-                    ),
-                  ),
-                ),
-              ]),
+                  Text(rupees(dropped.fold(0, (n, x) => n + x.fare)), style: T.figure(34, color: context.c.ink)),
+                ],
+              ),
+        main: 'Finish ride',
+        busy: _busy == 'finish',
+        onMain: _finish,
+        onTrip: _openTrip,
+      ),
+    };
+  }
+
+  Widget _riderPanel(RideView r) {
+    final mine = r.rider(_me),
+        driver = firstName(r.driverName),
+        vehicle = r.vehicle == 'SUV' ? 'SUV' : r.vehicle.toLowerCase();
+    return RiderPanel(
+      id: '${mine.arrived}${mine.boarded}',
+      title: mine.boarded ? 'To ${placeName(mine.to)}' : (mine.arrived ? '$driver is here' : '$driver is on the way'),
+      sub: mine.boarded
+          ? [
+              placeDetail(mine.to),
+              if (mine.distance > 0) '${mine.distance.toStringAsFixed(1)} km',
+            ].where((s) => s.isNotEmpty).join(', ')
+          : (mine.arrived ? 'Look for the $vehicle at ${placeName(mine.from)}' : 'Wait at ${placeName(mine.from)}'),
+      fare: mine.boarded ? mine.fare : null,
+      driver: r.driverName,
+      verified: r.driverVerified,
+      vehicle: r.vehicle,
+      note: mine.boarded || mine.arrived
+          ? null
+          : (_carAt == null ? 'Waiting for $driver’s location.' : 'Only $driver can see where you’re waiting.'),
+      onChat: FeatureFlags.showChatButton ? _chat : null,
+      main: mine.arrived && !mine.boarded ? 'I’m in the car' : null,
+      busy: _busy == 'board',
+      onMain: () => _board(mine),
+    );
+  }
+}
+
+class _LocationOff extends StatelessWidget {
+  const _LocationOff({required this.driving, required this.onTap});
+  final bool driving;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+    onTap: onTap,
+    radius: 23,
+    child: Container(
+      constraints: const BoxConstraints(minHeight: 46),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(23),
+        boxShadow: const [BoxShadow(color: Color(0x2E000000), blurRadius: 12, offset: Offset(0, 3))],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          RIcon(Ic.warn, size: 18, color: context.c.bad, weight: 2.3),
+          const SizedBox(width: 9),
+          Flexible(
+            child: Text(
+              driving ? 'Riders can’t see you. Turn on location' : 'Turn on location',
+              style: T.of(14.5, 700, color: context.c.ink, height: 1.2),
             ),
           ),
-        ),
-        NotificationListener<DraggableScrollableNotification>(
-          onNotification: (event) {
-            _sheetExtent.value = event.extent;
-            if (center != null) _updateWeatherArea(mapController.camera);
-            return false;
-          },
-          child: panel,
-        ),
-      ]),
-    );
-
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: mapButtonBg,
-        foregroundColor: mapButtonFg,
-        iconTheme: IconThemeData(color: mapButtonFg),
-        title: Text(isStarted ? "Live Ride Map" : (widget.isDriver ? "Your Ride" : "Ride Confirmed"),
-          style: TextStyle(color: mapButtonFg, fontSize: 19, fontWeight: FontWeight.w600)),
+        ],
       ),
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 450),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(animation),
-            child: child,
-          ),
-        ),
-        child: isStarted ? live : lobby,
-      ),
-    );
-  }
+    ),
+  );
 }
 
-
-/// Pin with a name chip above it (driver map: pickup / drop of each passenger).
-class _LabeledPin extends StatelessWidget {
-  final String label;
-  final Color color;
-  const _LabeledPin({required this.label, required this.color});
+/// Tells how tall its child became.
+class _Sized extends SingleChildRenderObjectWidget {
+  const _Sized({required this.onSize, required super.child});
+  final ValueChanged<double> onSize;
 
   @override
-  Widget build(BuildContext context) {
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(6), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3)]),
-        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.onSurface)),
-      ),
-      Icon(Icons.location_on, color: color, size: 34),
-    ]);
-  }
+  RenderObject createRenderObject(BuildContext context) => _RenderSized(onSize);
+  @override
+  void updateRenderObject(BuildContext context, _RenderSized renderObject) => renderObject.onSize = onSize;
 }
 
-/// Live position of a passenger waiting for pickup (driver map only).
-class _LiveRiderDot extends StatelessWidget {
-  final String label;
-  const _LiveRiderDot({required this.label});
+class _RenderSized extends RenderProxyBox {
+  _RenderSized(this.onSize);
+  ValueChanged<double> onSize;
 
   @override
-  Widget build(BuildContext context) {
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(color: Colors.blue.shade700, borderRadius: BorderRadius.circular(6)),
-        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
-      ),
-      const SizedBox(height: 4),
-      Container(
-        width: 16, height: 16,
-        decoration: BoxDecoration(
-          color: Colors.blue,
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 3),
-          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
-        ),
-      ),
-    ]);
+  void performLayout() {
+    super.performLayout();
+    onSize(size.height);
   }
 }

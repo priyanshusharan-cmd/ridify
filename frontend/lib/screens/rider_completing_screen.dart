@@ -1,238 +1,153 @@
 import 'package:flutter/material.dart';
-import '../utils/snackbar_util.dart';
-import '../services/ride_service.dart';
+import '../core/ride_view.dart';
 import '../core/socket_service.dart';
-import '../widgets/completion/fare_summary.dart';
-import '../widgets/completion/success_icon.dart';
-import '../widgets/completion/trip_summary_card.dart';
+import '../services/ride_service.dart';
+import '../ui/controls.dart';
+import '../ui/pieces.dart';
+import '../ui/toast.dart';
+import '../ui/tokens.dart';
+import 'done_page.dart';
+import 'live_panels.dart' show RideFailed, RideLoading, firstName;
 
+/// The rider is there: what to pay, and saying it is paid.
 class RiderCompletingScreen extends StatefulWidget {
-  final bool isDriver;
-  final String rideId;
-  final String myName;
-  final String myEmail;
-  final int fareAmount;
-  final Map<String, dynamic>? initialRideData;
-
   const RiderCompletingScreen({
     super.key,
-    this.isDriver = false,
-    this.rideId = "",
-    this.myName = "",
-    this.myEmail = "",
+    required this.rideId,
+    this.myName = '',
+    required this.myEmail,
     this.fareAmount = 0,
     this.initialRideData,
   });
+  final String rideId, myName, myEmail;
+
+  /// Used when the ride itself doesn't say.
+  final int fareAmount;
+  final Map<String, dynamic>? initialRideData;
 
   @override
   State<RiderCompletingScreen> createState() => _RiderCompletingScreenState();
 }
 
 class _RiderCompletingScreenState extends State<RiderCompletingScreen> {
-  bool _isSaving = false;
-  Map<String, dynamic>? rideData;
-  bool isLoading = true;
+  late RideView? _ride = widget.initialRideData == null ? null : RideView(widget.initialRideData!);
+  bool _failed = false, _paying = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.initialRideData != null) {
-      rideData = widget.initialRideData;
-      isLoading = false;
-      SocketService().joinRide(widget.rideId);
-    } else if (widget.rideId.isNotEmpty) {
-      SocketService().joinRide(widget.rideId);
-      _fetchRideData();
-    } else {
-      setState(() => isLoading = false);
-    }
-  }
-
-  Future<void> _fetchRideData() async {
-    try {
-      final data = await RideService.getRideById(widget.rideId);
-      if (mounted) {
-        setState(() {
-          rideData = data;
-          isLoading = false;
-        });
-      }
-    } catch (e) {
-      debugPrint("Error: $e");
-      if (mounted) setState(() => isLoading = false);
-    }
+    SocketService().joinRide(widget.rideId);
+    _load();
   }
 
   @override
   void dispose() {
-    if (widget.rideId.isNotEmpty) SocketService().leaveRide(widget.rideId);
+    SocketService().leaveRide(widget.rideId);
     super.dispose();
   }
 
-  Future<void> markAsPaid() async {
-    if (_isSaving) return;
-    _isSaving = true;
+  /// Also when something is known already: the times come with the fresh ride.
+  Future<void> _load() async {
+    setState(() => _failed = false);
+    try {
+      final r = RideView(await RideService.getRideById(widget.rideId));
+      if (mounted) setState(() => _ride = r);
+    } catch (e) {
+      debugPrint('Ride did not load: $e');
+      if (mounted) setState(() => _failed = _ride == null);
+    }
+  }
+
+  void _home() => Navigator.of(context).popUntil((r) => r.isFirst);
+
+  Future<void> _pay() async {
+    if (_paying) return;
+    setState(() => _paying = true);
     try {
       await RideService.markPaid(widget.rideId, widget.myEmail);
+      if (!mounted) return;
+      Toast.good(context, 'Marked as paid');
+      _home();
     } catch (e) {
-      debugPrint("Error: $e");
-      if (mounted) SnackbarUtil.show(context, e.toString());
+      debugPrint('Pay: $e');
+      if (!mounted) return;
+      if (e.toString().contains('already paid')) return _home();
+      Toast.bad(context, e.toString());
+      setState(() => _paying = false);
     }
-    // Leave even if it failed. An unpaid ride stays under Activity, where
-    // tapping it opens this screen again.
-    if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final r = _ride, c = context.c;
+    if (r == null) return Scaffold(body: _failed ? RideFailed(onRetry: _load) : const RideLoading());
 
-    // We don't use global completion anymore. If it's driver, just pop (failsafe)
-    if (widget.isDriver) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) Navigator.pop(context);
-      });
-      return const Scaffold();
-    }
+    final me = r.rider(widget.myEmail), d = r.detailsOf(widget.myEmail);
+    final fare = d == null ? widget.fareAmount : me.fare;
+    final took = minutesBetween(d?['boardedAt'], d?['droppedAt'] ?? r.raw['completedAt']);
+    final driver = firstName(r.driverName);
 
-    if (isLoading) {
-      return Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        body: const Center(child: CircularProgressIndicator()),
-      );
-    }
-
-    String driverName = rideData?['riderName'] ?? "Driver";
-    final String myEmailLower = widget.myEmail.trim().toLowerCase();
-    
-    String pickup = rideData?['riderDetails']?[myEmailLower]?['pickupLocation']?.toString().isNotEmpty == true 
-      ? rideData!['riderDetails']![myEmailLower]!['pickupLocation'] 
-      : (rideData?['pickupLocation']?.toString().isNotEmpty == true ? rideData!['pickupLocation'] : "Pickup Location");
-      
-    String dest = rideData?['riderDetails']?[myEmailLower]?['destination']?.toString().isNotEmpty == true 
-      ? rideData!['riderDetails']![myEmailLower]!['destination'] 
-      : (rideData?['destination']?.toString().isNotEmpty == true ? rideData!['destination'] : "Destination");
-    
-    // Format date properly if it exists, otherwise just today
-    String dateStr = rideData?['departureTime'] ?? "Today";
-
-    String distance = "0.0 km";
-    String duration = "0 mins";
-
-    if (rideData?['status'] == 'cancelled') {
-      distance = "0.0 km";
-      duration = "0 mins";
-    } else {
-      String? boardedAt = rideData?['riderDetails']?[myEmailLower]?['boardedAt'];
-      String? droppedAt = rideData?['riderDetails']?[myEmailLower]?['droppedAt'];
-      String? kickedAt = rideData?['riderDetails']?[myEmailLower]?['kickedAt'];
-      bool wasKicked = kickedAt != null || (rideData?['kicked'] ?? []).contains(myEmailLower);
-      
-      if (wasKicked) {
-        distance = "0.0 km";
-      } else {
-        String d = (rideData?['riderDetails']?[myEmailLower]?['distance'] ?? "0.0").toString();
-        double distValue = double.tryParse(d.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0.0;
-        distance = "${distValue.toStringAsFixed(1)} km";
-      }
-      
-      if (boardedAt == null) {
-        duration = "0 mins";
-      } else {
-        String endStr = droppedAt ?? kickedAt ?? rideData?['completedAt'] ?? DateTime.now().toIso8601String();
-        try {
-          DateTime start = DateTime.parse(boardedAt);
-          DateTime end = DateTime.parse(endStr);
-          int diffMins = end.difference(start).inMinutes;
-          duration = "${diffMins < 0 ? 0 : diffMins} mins";
-        } catch (e) {
-          debugPrint("Error parsing dates: $e");
-        }
-      }
-    }
-
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) {
-          Navigator.of(context).popUntil((route) => route.isFirst);
-        }
-      },
-      child: Scaffold(
-      backgroundColor: isDark ? const Color(0xFF111111) : Colors.white,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 32.0),
+    return DonePage(
+      title: 'You’ve arrived',
+      sub: placeName(me.to),
+      cards: [
+        RCard(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SuccessIcon(),
-              const SizedBox(height: 24),
-              Text(
-                "Ride Completed!",
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                  color: isDark ? Colors.white : Colors.black,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                "Thank you for riding with Ridify.",
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14,
-                  color: isDark ? Colors.white54 : Colors.grey[600],
-                ),
-              ),
-              const SizedBox(height: 32),
-              
-              TripSummaryCard(
-                isDark: isDark,
-                dateStr: dateStr,
-                pickup: pickup,
-                dest: dest,
-                distance: distance,
-                duration: duration,
-              ),
-              const SizedBox(height: 20),
-
-              FareSummary(
-                isDark: isDark,
-                driverName: driverName,
-                isDriverVerified: rideData?['driverVerificationStatus'] == 'verified',
-                fareAmount: widget.fareAmount,
-              ),
-              const SizedBox(height: 32),
-
-              // Back to Home Button
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: isDark ? const Color(0xFF2C2C2C) : Colors.black,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: BorderSide(color: isDark ? Colors.white24 : Colors.transparent),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Pay $driver',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: T.body.copyWith(color: c.sub),
+                              ),
+                            ),
+                            if (r.driverVerified)
+                              const Padding(padding: EdgeInsets.only(left: 6), child: Tick(size: 16)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(rupees(fare), style: T.figure(58, color: c.ink)),
+                      ],
                     ),
-                    elevation: 0,
                   ),
-                  onPressed: markAsPaid,
-                  icon: const Icon(Icons.home_filled, size: 20),
-                  label: const Text(
-                    "Back to Home",
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                ),
+                  Avatar(r.driverName, size: 54),
+                ],
               ),
+              if (me.distance > 0 || took != null) ...[
+                const SizedBox(height: 16),
+                const Line(),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    if (me.distance > 0) Expanded(child: Fact('Distance', '${me.distance.toStringAsFixed(1)} km')),
+                    if (took != null) Expanded(child: Fact('Time', lasted(took))),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
+      ],
+      foot: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          RButton('I’ve paid ${rupees(fare)}', busy: _paying, onTap: _pay),
+          const SizedBox(height: 10),
+          // Stays under Rides until it is paid
+          RButton('Pay later', look: Look.outline, onTap: _home),
+        ],
       ),
-    ),
     );
   }
 }

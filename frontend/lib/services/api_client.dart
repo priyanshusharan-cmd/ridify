@@ -4,8 +4,7 @@ import '../core/constants.dart';
 import 'token_service.dart';
 import '../core/socket_service.dart';
 import 'package:flutter/material.dart';
-import '../main.dart';
-import '../screens/login_screen.dart';
+import '../screens/root_screen.dart';
 
 enum _Refresh {
   /// We have a new access token.
@@ -77,10 +76,7 @@ class ApiClient {
   static Future<http.Response> _send(String method, String path, Map<String, dynamic>? body, Duration timeout) async {
     final token = await TokenService.getAccessToken();
     final request = http.Request(method, Uri.parse('$kBaseUrl$path'))
-      ..headers.addAll({
-        'Content-Type': 'application/json',
-        if (token != null) 'Authorization': 'Bearer $token',
-      });
+      ..headers.addAll({'Content-Type': 'application/json', if (token != null) 'Authorization': 'Bearer $token'});
     if (body != null) request.body = jsonEncode(body);
     final client = http.Client();
     try {
@@ -102,18 +98,19 @@ class ApiClient {
   // Several requests can hit an expired token together; they share one refresh.
   static Future<_Refresh>? _refreshing;
 
-  static Future<_Refresh> _refreshOnce() =>
-      _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+  static Future<_Refresh> _refreshOnce() => _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
 
   static Future<_Refresh> _refresh() async {
     final refreshToken = await TokenService.getRefreshToken();
     if (refreshToken == null) return _Refresh.ended;
     try {
-      final response = await http.post(
-        Uri.parse('$kBaseUrl/api/auth/refresh'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'refreshToken': refreshToken}),
-      ).timeout(kHttpTimeout);
+      final response = await http
+          .post(
+            Uri.parse('$kBaseUrl/api/auth/refresh'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'refreshToken': refreshToken}),
+          )
+          .timeout(kHttpTimeout);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         await TokenService.saveTokens(
@@ -141,9 +138,6 @@ class ApiClient {
     if (await TokenService.getAccessToken() == null && await TokenService.getRefreshToken() == null) return;
     await TokenService.clearTokens();
     SocketService().dispose();
-    navigatorKey.currentState?.pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (route) => false,
-    );
+    RootScreen.signedOut();
   }
 }

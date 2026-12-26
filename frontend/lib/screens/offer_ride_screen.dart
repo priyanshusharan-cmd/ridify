@@ -1,674 +1,490 @@
-import 'package:flutter/material.dart';
-import '../utils/snackbar_util.dart';
 import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
-import '../widgets/address_search_widget.dart';
 import '../core/constants.dart';
 import '../core/feature_flags.dart';
-import 'map_picker_screen.dart';
-import '../services/ride_service.dart';
+import '../core/place.dart';
+import '../core/ride_view.dart';
 import '../services/location_service.dart';
+import '../services/ride_service.dart';
+import '../ui/controls.dart';
+import '../ui/film.dart';
+import '../ui/motion.dart';
+import '../ui/pieces.dart';
+import '../ui/press.dart';
+import '../ui/route_art.dart';
+import '../ui/toast.dart';
+import '../ui/tokens.dart';
+import '../ui/trip_form.dart';
+import 'map_picker_screen.dart';
+import 'place_search_screen.dart';
 
+/// Share empty seats: which vehicle, where, when, how and for how much.
 class OfferRideScreen extends StatefulWidget {
-  final String userName;
-  final String userEmail;
   const OfferRideScreen({super.key, required this.userName, required this.userEmail});
+  final String userName, userEmail;
 
   @override
   State<OfferRideScreen> createState() => _OfferRideScreenState();
 }
 
 class _OfferRideScreenState extends State<OfferRideScreen> {
-  final TextEditingController pickupController = TextEditingController();
-  final TextEditingController destinationController = TextEditingController();
-  final TextEditingController priceController = TextEditingController();
+  Place? _from, _to;
+  DateTime? _leave;
+  String _vehicle = 'Sedan';
+  RouteKind _route = RouteKind.nonstop;
+  int _seats = 1, _price = 0;
+  bool _posting = false;
 
-  double? pickupLat;
-  double? pickupLng;
-  double? destLat;
-  double? destLng;
+  List<Map<String, dynamic>> _path = [];
+  double _km = 0;
 
-  String selectedVehicle = 'Sedan';
-  int selectedSeats = 1;
-  bool isPosting = false;
+  int get _most => switch (_vehicle) {
+    'Bike' => 1,
+    'Sedan' => 4,
+    _ => 6,
+  };
 
-  String routePreference = 'nonstop';
-  List<Map<String, dynamic>> routePath = [];
-  double totalDistance = 0.0;
-
-  DateTime? _selectedDate;
-  TimeOfDay? _selectedTime;
-  bool _scheduleLater = false;
-
-  int getMaxSeats() {
-    if (selectedVehicle == 'Bike') return 1;
-    if (selectedVehicle == 'Sedan') return 4;
-    return 6; // SUV
+  /// At most this many points of the road are kept, always with both ends.
+  static List<Map<String, dynamic>> _thin(List<Map<String, dynamic>> all, int most) {
+    if (all.length <= most) return all;
+    final step = (all.length - 1) / (most - 1);
+    return [for (var i = 0; i < most - 1; i++) all[(i * step).round()], all.last];
   }
 
-  void _onVehicleChanged(String vehicle) {
+  /// Counts questions about the road, so a slow answer for an old choice is ignored.
+  int _turn = 0;
+  Future<bool>? _asking;
+
+  void _changed(VoidCallback set) {
+    _turn++;
     setState(() {
-      selectedVehicle = vehicle;
-      selectedSeats = 1;
+      set();
+      _path = [];
+      _km = 0;
     });
+    _asking = _road();
   }
 
-  void _swapLocations() {
-    setState(() {
-      final tempText = pickupController.text;
-      pickupController.text = destinationController.text;
-      destinationController.text = tempText;
-
-      final tempLat = pickupLat;
-      pickupLat = destLat;
-      destLat = tempLat;
-
-      final tempLng = pickupLng;
-      pickupLng = destLng;
-      destLng = tempLng;
-    });
-    fetchRoute();
-  }
-
-  /// Maximum number of route points to store. Keeps payloads small for
-  /// free-tier MongoDB / Render while still being dense enough for
-  /// in-city matching (~50 m between points at 25 km, ~4 km between
-  /// points at 2 000 km — both totally fine for the search algorithm).
-  static const int _maxRoutePoints = 500;
-
-  /// Downsample [points] to at most [maxPoints] entries, always keeping
-  /// the first and last element so the route start/end are exact.
-  List<Map<String, dynamic>> _downsample(
-      List<Map<String, dynamic>> points, int maxPoints) {
-    if (points.length <= maxPoints) return points;
-    final result = <Map<String, dynamic>>[];
-    final double step = (points.length - 1) / (maxPoints - 1);
-    for (int i = 0; i < maxPoints - 1; i++) {
-      result.add(points[(i * step).round()]);
-    }
-    result.add(points.last); // guarantee the endpoint
-    return result;
-  }
-
-  /// Counts route requests, so a slow answer for an old choice is ignored.
-  int _routeRequest = 0;
-
-  /// The old route no longer belongs to the chosen locations.
-  void _clearRoute() {
-    _routeRequest++;
-    routePath = [];
-    totalDistance = 0.0;
-  }
-
-  Future<void> fetchRoute() async {
-    _clearRoute();
-    if (pickupLat == null || destLat == null) return;
-    final request = _routeRequest;
-    final straightLineDistance = const Distance().as(
-        LengthUnit.Kilometer,
-        LatLng(pickupLat!, pickupLng!),
-        LatLng(destLat!, destLng!));
-    // Short trips get a detailed route; long trips get a simplified one
-    // so the OSRM response stays small.
-    final overview = straightLineDistance > 50 ? 'simplified' : 'full';
+  Future<bool> _road() async {
+    final a = _from?.at, b = _to?.at;
+    if (a == null || b == null) return false;
+    final turn = _turn;
+    // Long trips get a simplified road so the answer stays small
+    final far = const Distance().as(LengthUnit.Kilometer, a, b) > 50;
     final route = await LocationService.fetchOsrmRoute(
-      pickupLng!, pickupLat!, destLng!, destLat!, overview: overview
+      a.longitude,
+      a.latitude,
+      b.longitude,
+      b.latitude,
+      overview: far ? 'simplified' : 'full',
     );
-    if (!mounted || request != _routeRequest) return;
-
-    if (route == null) {
-      SnackbarUtil.show(context, "Could not fetch route. Try again.", backgroundColor: Colors.orange);
-      return;
-    }
+    if (!mounted || turn != _turn || route == null) return false;
     setState(() {
-      totalDistance = route['distance'] / 1000.0; // in km
-      final coordinates = route['geometry']['coordinates'] as List;
-      final raw = coordinates
-          .map<Map<String, dynamic>>(
-              (c) => {"lng": c[0], "lat": c[1]})
-          .toList();
-      routePath = _downsample(raw, _maxRoutePoints);
+      _km = (route['distance'] as num) / 1000;
+      _path = _thin([
+        for (final c in route['geometry']['coordinates'] as List) {'lng': c[0], 'lat': c[1]},
+      ], kMaxRoutePoints);
     });
+    return true;
   }
 
-  Future<void> _selectLater(BuildContext context) async {
-    final prevLater = _scheduleLater;
-    final prevDate = _selectedDate;
-    final prevTime = _selectedTime;
-    setState(() {
-      _scheduleLater = true;
-      _selectedDate = null;
-      _selectedTime = null;
-    });
-    await _pickDate(context);
-    if (!context.mounted) return;
-    if (_selectedDate != null) {
-      await _pickTime(context);
-      if (!context.mounted) return;
-    }
-    // Cancelling either picker keeps the previous choice ("Now" if none)
-    if (_selectedDate == null || _selectedTime == null) {
-      setState(() {
-        _scheduleLater = prevLater;
-        _selectedDate = prevDate;
-        _selectedTime = prevTime;
-      });
-    }
-  }
-
-  String _laterSubtitle() {
-    if (!_scheduleLater || _selectedDate == null || _selectedTime == null) return "Pick date & time";
-    return "${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year} · ${_selectedTime!.format(context)}";
-  }
-
-  Widget _buildScheduleCard(String title, String subtitle, IconData icon, bool isSelected, VoidCallback onTap) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: 85,
-          margin: const EdgeInsets.symmetric(horizontal: 5),
-          decoration: BoxDecoration(
-            color: isSelected ? (isDark ? const Color(0xFF2C2C2C) : Colors.black) : Theme.of(context).cardColor,
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(color: isSelected ? Colors.white : Colors.transparent, width: 2.0),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: isSelected ? Colors.white : Theme.of(context).textTheme.bodyMedium?.color?.withValues(alpha: 0.5)),
-              const SizedBox(height: 5),
-              Text(title, style: TextStyle(color: isSelected ? Colors.white : Theme.of(context).textTheme.bodyLarge?.color, fontWeight: FontWeight.bold)),
-              Text(subtitle, style: TextStyle(fontSize: 12, color: isSelected ? Colors.white70 : Theme.of(context).textTheme.bodyMedium?.color?.withValues(alpha: 0.6))),
-            ],
-          ),
-        ),
+  Future<void> _ask({required bool from, bool map = false}) async {
+    final near = (from ? _from : _to)?.at ?? _from?.at ?? _to?.at, pin = from ? 'pickup' : 'drop';
+    final p = await Navigator.push<Place>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => map
+            ? MapPickerScreen(pin: pin, start: near)
+            : PlaceSearchScreen(hint: from ? 'Where from?' : 'Where to?', pin: pin, near: near),
       ),
     );
+    if (p != null && mounted) _changed(() => from ? _from = p : _to = p);
   }
 
-  Future<void> _pickDate(BuildContext context) async {
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now(),
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: kMaxDaysAhead)),
-      builder: (context, child) {
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: isDark
-                ? const ColorScheme.dark(primary: Colors.white, onPrimary: Colors.black, surface: Color(0xFF1E1E1E))
-                : const ColorScheme.light(primary: Colors.black, onPrimary: Colors.white),
-          ),
-          child: child!,
-        );
-      },
-    );
-    if (picked != null) setState(() => _selectedDate = picked);
+  Future<void> _when() async {
+    final l = await askWhen(context, _leave);
+    if (l != null && mounted) setState(() => _leave = l.at);
   }
 
-  Future<void> _pickTime(BuildContext context) async {
-    final TimeOfDay? picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.now(),
-      builder: (context, child) {
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: isDark
-                ? const ColorScheme.dark(primary: Colors.white, onPrimary: Colors.black, surface: Color(0xFF1E1E1E))
-                : const ColorScheme.light(primary: Colors.black, onPrimary: Colors.white),
-          ),
-          child: child!,
-        );
-      },
-    );
-    if (picked != null) setState(() => _selectedTime = picked);
+  Future<bool> _typePrice() async {
+    final p = await showSheet<int>(context, builder: (_) => _PriceSheet(_price));
+    if (p == null || !mounted) return false;
+    setState(() => _price = p);
+    return true;
   }
 
-  Future<void> postRideOffer() async {
-    if (pickupController.text.isEmpty ||
-        destinationController.text.isEmpty ||
-        priceController.text.isEmpty ||
-        pickupLat == null ||
-        destLat == null) {
-      SnackbarUtil.show(context, "Please select valid locations from the dropdown and fill all fields!", backgroundColor: Colors.red);
+  Future<void> _post() async {
+    if (_posting) return;
+    // Anything missing opens itself, so the button always does something
+    if (_from == null) {
+      await _ask(from: true);
+      return;
+    }
+    if (_to == null) {
+      await _ask(from: false);
+      return;
+    }
+    if (_from!.sameSpot(_to!)) return Toast.bad(context, 'Pickup and drop are the same place.');
+    if (_price <= 0) {
+      await _typePrice();
       return;
     }
 
-    if (pickupLat == destLat && pickupLng == destLng) {
-      SnackbarUtil.show(context, "Pickup and destination cannot be the same!", backgroundColor: Colors.red);
-      return;
-    }
-
-    final int? parsedPrice = int.tryParse(priceController.text);
-    if (parsedPrice == null || parsedPrice <= 0 || parsedPrice > kMaxPriceRupees) {
-      SnackbarUtil.show(context, "Please enter a valid price (max ₹$kMaxPriceRupees).", backgroundColor: Colors.red);
-      return;
-    }
-
-    setState(() => isPosting = true);
-    // The route may have failed to load earlier (bad connection): try again
-    if (routePath.isEmpty) await fetchRoute();
+    setState(() => _posting = true);
+    // The road may still be loading, or have failed earlier: try again
+    if (_path.isEmpty) await _asking;
+    if (_path.isEmpty && mounted) await _road();
     if (!mounted) return;
-    if (routePath.isEmpty || totalDistance < kMinRideDistanceKm) {
-      setState(() => isPosting = false);
-      if (routePath.isNotEmpty) {
-        SnackbarUtil.show(context, "Ride must be at least $kMinRideDistanceKm km long.", backgroundColor: Colors.orange);
-      }
-      return;
+    if (_path.isEmpty || _km < kMinRideDistanceKm) {
+      setState(() => _posting = false);
+      return Toast.bad(
+        context,
+        _path.isEmpty
+            ? 'Couldn’t find the road there. Try again.'
+            : 'Rides need to be at least $kMinRideDistanceKm km long.',
+      );
     }
 
-    DateTime dateToUse = _selectedDate ?? DateTime.now();
-    TimeOfDay timeToUse = _selectedTime ?? TimeOfDay.now();
-    DateTime dt = DateTime(dateToUse.year, dateToUse.month, dateToUse.day, timeToUse.hour, timeToUse.minute);
-
-    // Snap past time to 'Now', also in the time that riders see
-    if (dt.isBefore(DateTime.now())) {
-      dt = DateTime.now();
-    }
-
-    String timeString = "${dt.day}/${dt.month}/${dt.year} at ${TimeOfDay.fromDateTime(dt).format(context)}";
-    int departureEpoch = dt.millisecondsSinceEpoch;
-
+    final now = DateTime.now();
+    final at = _leave == null || _leave!.isBefore(now) ? now : _leave!;
     try {
-      final rideData = {
-        "riderName": widget.userName,
-        "riderEmail": widget.userEmail,
-        "pickupLocation": pickupController.text,
-        "pickupLat": pickupLat,
-        "pickupLng": pickupLng,
-        "destination": destinationController.text,
-        "destLat": destLat,
-        "destLng": destLng,
-        "departureTime": timeString,
-        "departureEpoch": departureEpoch,
-        "fare": parsedPrice,
-        "status": "available",
-        "vehicleType": selectedVehicle,
-        "totalSeats": selectedSeats,
-        "availableSeats": selectedSeats,
-        "routePath": routePath,
-        "totalDistance": totalDistance,
-        "routePreference": routePreference
-      };
-
-      await RideService.createRide(rideData);
-
-      if (mounted) {
-        Navigator.pop(context, 'ride_posted');
-        SnackbarUtil.show(context, "Ride offered successfully!", backgroundColor: Colors.green);
-      }
-    } on TimeoutException {
-      debugPrint("Offer ride timed out");
-      if (mounted) {
-        SnackbarUtil.show(context, "Server took too long. Please try again.", backgroundColor: Colors.red);
-      }
+      await RideService.createRide({
+        'riderName': widget.userName,
+        'riderEmail': widget.userEmail,
+        'pickupLocation': _from!.address,
+        'pickupLat': _from!.at.latitude,
+        'pickupLng': _from!.at.longitude,
+        'destination': _to!.address,
+        'destLat': _to!.at.latitude,
+        'destLng': _to!.at.longitude,
+        'departureTime': '${at.day}/${at.month}/${at.year} at ${clockLabel(at)}',
+        'departureEpoch': at.millisecondsSinceEpoch,
+        'fare': _price,
+        'status': 'available',
+        'vehicleType': _vehicle,
+        'totalSeats': _seats,
+        'availableSeats': _seats,
+        'routePath': _path,
+        'totalDistance': _km,
+        'routePreference': _route.key,
+      });
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      Navigator.pop(context, 'ride_posted');
+      Toast.good(context, 'Your ride is up');
     } catch (e) {
-      debugPrint("Error: $e");
-      if (mounted) {
-        SnackbarUtil.show(context, e.toString(), backgroundColor: Colors.red);
-      }
+      debugPrint('Offer: $e');
+      if (mounted) Toast.bad(context, e is TimeoutException ? 'That took too long. Try again.' : e.toString());
     } finally {
-      if (mounted) setState(() => isPosting = false);
+      if (mounted) setState(() => _posting = false);
     }
-  }
-
-  Widget _buildPreferenceCard(String title, String description, String value, IconData icon) {
-    bool isSelected = routePreference == value;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() => routePreference = value),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: AspectRatio(
-            aspectRatio: 1,
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-              decoration: BoxDecoration(
-                color: isSelected ? (isDark ? const Color(0xFF2C2C2C) : Colors.black) : Theme.of(context).cardColor,
-                borderRadius: BorderRadius.circular(15),
-                border: Border.all(
-                  color: isSelected ? Colors.white : Colors.transparent,
-                  width: 2.0,
-                ),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, color: isSelected ? Colors.white : Theme.of(context).iconTheme.color?.withValues(alpha: 0.6), size: 24),
-                  const SizedBox(height: 4),
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: isSelected ? Colors.white : Theme.of(context).textTheme.bodyLarge?.color,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    description,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    style: TextStyle(
-                      color: isSelected ? Colors.white70 : Theme.of(context).textTheme.bodySmall?.color,
-                      fontSize: 10,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-
+    final c = context.c, all = _price * _seats;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: AppBar(
-        backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back, color: Theme.of(context).appBarTheme.iconTheme?.color ?? Colors.white),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text(
-          "Offer a Ride",
-          style: TextStyle(color: Theme.of(context).appBarTheme.titleTextStyle?.color ?? Colors.white, fontWeight: FontWeight.bold),
-        ),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Theme.of(context).cardColor,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Theme.of(context).dividerColor),
-              ),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Column(
+      body: Column(
+        children: [
+          const TopBar(title: 'Offer a ride'),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(kGutter, 0, kGutter, 12),
+              children: [
+                SizedBox(
+                  height: _Turning.height,
+                  child: AnimatedSwitcher(
+                    duration: Motion.base,
+                    switchInCurve: Motion.out,
+                    switchOutCurve: Curves.easeIn,
+                    child: _Turning(_vehicle.toLowerCase(), key: ValueKey(_vehicle)),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Choice<String>(
+                  options: const {'Bike': 'Bike', 'Sedan': 'Sedan', 'SUV': 'SUV'},
+                  value: _vehicle,
+                  onChanged: (v) => setState(() {
+                    _vehicle = v;
+                    _seats = _seats.clamp(1, _most);
+                  }),
+                ),
+                const SizedBox(height: 12),
+                RouteCard(
+                  from: _from,
+                  to: _to,
+                  onFrom: () => _ask(from: true),
+                  onTo: () => _ask(from: false),
+                  onFromMap: () => _ask(from: true, map: true),
+                  onToMap: () => _ask(from: false, map: true),
+                  onSwap: () => _changed(() {
+                    final from = _from;
+                    _from = _to;
+                    _to = from;
+                  }),
+                ),
+                AnimatedSize(
+                  duration: Motion.base,
+                  curve: Motion.out,
+                  alignment: Alignment.topCenter,
+                  child: _km <= 0
+                      ? const SizedBox(width: double.infinity, height: 12)
+                      : Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 8, 6, 10),
+                          child: Text('${_km.toStringAsFixed(1)} km by road', style: T.note.copyWith(color: c.sub)),
+                        ),
+                ),
+                WhenRow(leave: _leave, onTap: _when),
+                const SizedBox(height: 12),
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      AddressSearchWidget(
-                        controller: pickupController,
-                        hintText: "Your Pickup Location",
-                        prefixIcon: Icons.location_on_outlined,
-                        iconColor: Colors.green,
-                        onMapTap: () async {
-                          final initial = (pickupLat != null && pickupLng != null)
-                              ? LatLng(pickupLat!, pickupLng!)
-                              : null;
-                          final result = await Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (context) => MapPickerScreen(initialPosition: initial)),
-                          );
-                          if (result != null && mounted) {
-                            setState(() {
-                              pickupController.text = result['name'];
-                              pickupLat = result['lat'];
-                              pickupLng = result['lng'];
-                            });
-                            fetchRoute();
-                          }
-                        },
-                        onSelected: (name, lat, lon) {
-                          setState(() {
-                            pickupLat = lat;
-                            pickupLng = lon;
-                          });
-                          fetchRoute();
-                        },
-                        onEdited: () {
-                          pickupLat = pickupLng = null;
-                          _clearRoute();
-                        },
+                      for (final (i, k)
+                          in (FeatureFlags.showFlexibleRouteOptions ? RouteKind.values : [RouteKind.nonstop])
+                              .indexed) ...[
+                        if (i > 0) const SizedBox(width: 10),
+                        Expanded(
+                          child: _RouteTile(k, on: _route == k, onTap: () => setState(() => _route = k)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                RCard(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 14, 0),
+                  child: Column(
+                    children: [
+                      _Amount(
+                        title: 'Empty seats',
+                        below: Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Seats(filled: _seats, total: _most, size: 15),
+                        ),
+                        child: Stepper2(
+                          value: '$_seats',
+                          onLess: _seats > 1 ? () => setState(() => _seats--) : null,
+                          onMore: _seats < _most ? () => setState(() => _seats++) : null,
+                        ),
                       ),
-                      Divider(height: 1, color: Theme.of(context).dividerColor),
-                      AddressSearchWidget(
-                        controller: destinationController,
-                        hintText: "Your Destination",
-                        prefixIcon: Icons.flag_outlined,
-                        iconColor: Colors.red,
-                        onMapTap: () async {
-                          final initial = (destLat != null && destLng != null)
-                              ? LatLng(destLat!, destLng!)
-                              : (pickupLat != null && pickupLng != null)
-                                  ? LatLng(pickupLat!, pickupLng!)
-                                  : null;
-                          final result = await Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (context) => MapPickerScreen(initialPosition: initial)),
-                          );
-                          if (result != null && mounted) {
-                            setState(() {
-                              destinationController.text = result['name'];
-                              destLat = result['lat'];
-                              destLng = result['lng'];
-                            });
-                            fetchRoute();
-                          }
-                        },
-                        onSelected: (name, lat, lon) {
-                          setState(() {
-                            destLat = lat;
-                            destLng = lon;
-                          });
-                          fetchRoute();
-                        },
-                        onEdited: () {
-                          destLat = destLng = null;
-                          _clearRoute();
-                        },
+                      const Line(),
+                      _Amount(
+                        title: 'Price per seat',
+                        below: Text(
+                          _price == 0
+                              ? 'What each rider pays'
+                              : _seats == 1
+                              ? '${rupees(all)} for one rider'
+                              : '${rupees(all)} if all $_seats fill',
+                          style: T.small.copyWith(color: c.sub),
+                        ),
+                        child: Stepper2(
+                          name: 'rupees',
+                          width: 76,
+                          faint: _price == 0,
+                          value: rupees(_price),
+                          onValue: _typePrice,
+                          onLess: _price > 0
+                              ? () => setState(() => _price = (_price - 10).clamp(0, kMaxPriceRupees))
+                              : null,
+                          onMore: _price < kMaxPriceRupees
+                              ? () => setState(() => _price = (_price + 10).clamp(0, kMaxPriceRupees))
+                              : null,
+                        ),
                       ),
                     ],
                   ),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Theme.of(context).dividerColor),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.1),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: _swapLocations,
-                        child: const Padding(
-                          padding: EdgeInsets.all(8.0),
-                          child: Icon(Icons.swap_vert, size: 20),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            const Text("Route Flexibility", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 4),
-            const Text("Choose how flexible you want your route to be", style: TextStyle(color: Colors.grey, fontSize: 13)),
-            const SizedBox(height: 10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // While the other options are hidden, empty spacers keep the
-                // Nonstop card at its normal one-third size (centered).
-                if (!FeatureFlags.showFlexibleRouteOptions) const Expanded(child: SizedBox()),
-                _buildPreferenceCard("Nonstop", "Exact pickup and drop only", "nonstop", Icons.straight),
-                if (FeatureFlags.showFlexibleRouteOptions) ...[
-                  _buildPreferenceCard("Shared Start", "Same pickup, flexible drop", "shared_start", Icons.call_split),
-                  _buildPreferenceCard("Flexible", "Pickup & drop anywhere", "flexible", Icons.route_outlined),
-                ] else
-                  const Expanded(child: SizedBox()),
-              ],
-            ),
-            const SizedBox(height: 20),
-
-            // Vehicle Selection
-            const Text(
-              "Vehicle Type",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: ['Bike', 'Sedan', 'SUV'].map((type) {
-                bool isSelected = selectedVehicle == type;
-                IconData icon = type == 'Bike' ? Icons.motorcycle : type == 'Sedan' ? Icons.directions_car : Icons.airport_shuttle;
-                return Expanded(
-                  child: GestureDetector(
-                    onTap: () => _onVehicleChanged(type),
-                    child: Container(
-                      height: 85,
-                      margin: const EdgeInsets.symmetric(horizontal: 5),
-                      padding: const EdgeInsets.symmetric(vertical: 15),
-                      decoration: BoxDecoration(
-                        color: isSelected ? (Theme.of(context).brightness == Brightness.dark ? const Color(0xFF2C2C2C) : Colors.black) : Theme.of(context).cardColor,
-                        borderRadius: BorderRadius.circular(15),
-                        border: Border.all(
-                          color: isSelected ? Colors.white : Colors.transparent,
-                          width: 2.0,
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          Icon(icon, color: isSelected ? Colors.white : Theme.of(context).textTheme.bodyMedium?.color?.withValues(alpha: 0.5)),
-                          const SizedBox(height: 5),
-                          Text(
-                            type,
-                            style: TextStyle(
-                              color: isSelected ? Colors.white : Theme.of(context).textTheme.bodyLarge?.color,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 20),
-
-            const Text(
-              "Schedule",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                _buildScheduleCard("Now", "Leave right away", Icons.flash_on, !_scheduleLater, () => setState(() {
-                  _scheduleLater = false;
-                  _selectedDate = null;
-                  _selectedTime = null;
-                })),
-                _buildScheduleCard("Later", _laterSubtitle(), Icons.event, _scheduleLater, () => _selectLater(context)),
-              ],
-            ),
-            const SizedBox(height: 30),
-
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text("Seats Available", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                Text("Max: ${getMaxSeats()}", style: const TextStyle(color: Colors.grey)),
-              ],
-            ),
-            const SizedBox(height: 15),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: List.generate(getMaxSeats(), (index) {
-                int seats = index + 1;
-                return GestureDetector(
-                  onTap: () => setState(() => selectedSeats = seats),
-                  child: Container(
-                    width: 60,
-                    height: 60,
-                    decoration: BoxDecoration(
-                      color: selectedSeats == seats ? (Theme.of(context).brightness == Brightness.dark ? const Color(0xFF2C2C2C) : Colors.black) : Theme.of(context).cardColor,
-                      borderRadius: BorderRadius.circular(15),
-                      border: Border.all(
-                        color: selectedSeats == seats ? Colors.white : Colors.transparent,
-                        width: 2.0,
-                      ),
-                    ),
-                    child: Center(
-                      child: Text(
-                        "$seats",
-                        style: TextStyle(
-                          color: selectedSeats == seats ? Colors.white : Theme.of(context).textTheme.bodyLarge?.color,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }),
-            ),
-
-            const SizedBox(height: 30),
-            const Text("Price", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 15),
-            TextField(
-              controller: priceController,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              style: TextStyle(color: Theme.of(context).textTheme.bodyLarge?.color),
-              decoration: InputDecoration(
-                counterText: "",
-                prefixText: "₹ ",
-                prefixStyle: TextStyle(color: Theme.of(context).textTheme.bodyLarge?.color),
-                hintText: "Enter base price",
-                hintStyle: TextStyle(color: Theme.of(context).textTheme.bodyMedium?.color?.withValues(alpha: 0.5)),
-                filled: true,
-                fillColor: Theme.of(context).cardColor,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide(color: Theme.of(context).dividerColor)),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide(color: Theme.of(context).dividerColor)),
-                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide(color: Theme.of(context).primaryColor)),
-              ),
-            ),
-            const SizedBox(height: 40),
-            SizedBox(
-              width: double.infinity,
-              height: 60,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF2C2C2C) : Colors.black,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
                 ),
-                onPressed: isPosting ? null : postRideOffer,
-                child: isPosting
-                    ? const CircularProgressIndicator(color: Colors.white)
-                    : const Text("Offer Ride", style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-              ),
+              ],
+            ),
+          ),
+          Foot(
+            child: RButton('Offer ride', busy: _posting, onTap: _post),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The chosen vehicle turns once to show itself, then stands still.
+class _Turning extends StatefulWidget {
+  const _Turning(this.name, {super.key});
+  final String name;
+
+  static const height = 138.0;
+  @override
+  State<_Turning> createState() => _TurningState();
+}
+
+class _TurningState extends State<_Turning> {
+  final _film = GlobalKey<LoopFilmState>();
+
+  // Where the vehicle starts and ends in its film, so all three fill the space
+  static const _room = {'sedan': (.26, .93), 'suv': (.16, .92), 'bike': (.075, 1.0)};
+
+  @override
+  Widget build(BuildContext context) {
+    final (a, b) = _room[widget.name]!;
+    final h = _Turning.height / (b - a), w = h * 1080 / 666;
+    return GestureDetector(
+      onTap: () => _film.currentState?.again(),
+      child: LayoutBuilder(
+        builder: (context, box) => Stack(
+          clipBehavior: Clip.hardEdge,
+          children: [
+            Positioned(
+              left: (box.maxWidth - w) / 2,
+              top: -a * h,
+              width: w,
+              height: h,
+              child: LoopFilm(widget.name, key: _film, ratio: 1080 / 666, once: true, label: widget.name),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _RouteTile extends StatelessWidget {
+  const _RouteTile(this.kind, {required this.on, required this.onTap});
+  final RouteKind kind;
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c, ink = on ? c.onAccent : c.ink;
+    return Pressable(
+      onTap: () {
+        if (on) return;
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      selected: on,
+      radius: Corner.card,
+      child: AnimatedContainer(
+        duration: Motion.fast,
+        curve: Motion.out,
+        padding: const EdgeInsets.fromLTRB(8, 15, 8, 12),
+        decoration: BoxDecoration(
+          color: on ? c.accent : c.bg,
+          borderRadius: BorderRadius.circular(Corner.card),
+          border: Border.all(color: on ? c.accent : c.line, width: 1.5),
+        ),
+        child: Column(
+          children: [
+            RouteArt(kind, color: ink, width: 56),
+            const SizedBox(height: 10),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(kind.title, style: T.of(15.5, 700, color: ink, height: 1.2)),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              kind.short,
+              textAlign: TextAlign.center,
+              style: T.of(13.5, 450, color: on ? c.onAccent.withValues(alpha: .82) : c.sub, height: 1.25),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Amount extends StatelessWidget {
+  const _Amount({required this.title, required this.below, required this.child});
+  final String title;
+  final Widget below, child;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 72),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: T.strong.copyWith(color: context.c.ink)),
+              below,
+            ],
+          ),
+        ),
+        child,
+      ],
+    ),
+  );
+}
+
+class _PriceSheet extends StatefulWidget {
+  const _PriceSheet(this.now);
+  final int now;
+  @override
+  State<_PriceSheet> createState() => _PriceSheetState();
+}
+
+class _PriceSheetState extends State<_PriceSheet> {
+  late final _text = TextEditingController(text: widget.now == 0 ? '' : '${widget.now}');
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  int get _value => int.tryParse(_text.text) ?? 0;
+  bool get _ok => _value > 0 && _value <= kMaxPriceRupees;
+  void _set() => _ok ? Navigator.pop(context, _value) : null;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Price per seat', style: T.heading.copyWith(color: c.ink)),
+        const SizedBox(height: 4),
+        Text('For the whole trip. Riders going part of the way pay less.', style: T.note.copyWith(color: c.sub)),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 18),
+          child: TextField(
+            controller: _text,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            textAlign: TextAlign.center,
+            maxLength: 6,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _set(),
+            style: T.figure(56, color: c.ink),
+            decoration: InputDecoration(
+              border: InputBorder.none,
+              counterText: '',
+              prefixText: '₹',
+              prefixStyle: T.figure(56, color: c.ink),
+              hintText: '0',
+              hintStyle: T.figure(56, color: c.lineStrong),
+            ),
+          ),
+        ),
+        if (_value > kMaxPriceRupees)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              'The most you can ask is ${rupees(kMaxPriceRupees)}.',
+              textAlign: TextAlign.center,
+              style: T.note.copyWith(color: c.bad),
+            ),
+          ),
+        RButton('Set price', onTap: _ok ? _set : null),
+      ],
     );
   }
 }

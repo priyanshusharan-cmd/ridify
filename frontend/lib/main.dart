@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'services/health_service.dart';
-import 'core/theme_provider.dart';
-import 'core/app_theme.dart';
-import 'core/socket_service.dart';
-import 'screens/splash_screen.dart';
-
+import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'core/socket_service.dart';
+import 'screens/root_screen.dart';
+import 'services/health_service.dart';
+import 'ui/toast.dart';
+import 'ui/tokens.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 final Set<String> navigatedRides = {};
@@ -15,14 +14,8 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await dotenv.load(fileName: ".env");
 
-  runApp(
-    MultiProvider(
-      providers: [
-        ChangeNotifierProvider(create: (_) => ThemeProvider()),
-      ],
-      child: const MyApp(),
-    ),
-  );
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  runApp(const MyApp());
 }
 
 class MyApp extends StatefulWidget {
@@ -33,8 +26,6 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
-
-
   @override
   void initState() {
     super.initState();
@@ -65,18 +56,15 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<ThemeProvider>(
-      builder: (context, themeProvider, child) {
-        return MaterialApp(
-          navigatorKey: navigatorKey,
-          debugShowCheckedModeBanner: false,
-          title: 'Ridify',
-          themeMode: themeProvider.themeMode,
-          theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
-          home: const SplashScreen(),
-        );
-      },
+    return MaterialApp(
+      navigatorKey: navigatorKey,
+      debugShowCheckedModeBanner: false,
+      title: 'Ridify',
+      theme: ridifyTheme(),
+      // Larger text is welcome, up to the point where buttons stop fitting
+      builder: (context, child) =>
+          MediaQuery.withClampedTextScaling(maxScaleFactor: 1.4, child: ToastHost(child: child!)),
+      home: RootScreen.page(),
     );
   }
 }

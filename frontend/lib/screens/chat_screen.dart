@@ -1,23 +1,27 @@
-import 'package:flutter/material.dart';
-import '../utils/snackbar_util.dart';
 import 'dart:async';
-import 'package:socket_io_client/socket_io_client.dart' as io;
-import '../services/chat_service.dart';
-import '../services/ride_service.dart';
-import '../core/socket_service.dart';
-import '../core/constants.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:geolocator/geolocator.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-import '../widgets/swipe_to_reply.dart';
-import 'package:flutter/services.dart';
-class ChatScreen extends StatefulWidget {
-  final String myName;
-  final String myEmail;
-  final String otherName;
-  final String rideId;
+import 'package:url_launcher/url_launcher.dart';
+import '../core/constants.dart';
+import '../core/ride_view.dart';
+import '../core/socket_service.dart';
+import '../services/chat_service.dart';
+import '../services/location_service.dart';
+import '../services/ride_service.dart';
+import '../ui/controls.dart';
+import '../ui/icons.dart';
+import '../ui/map.dart';
+import '../ui/motion.dart';
+import '../ui/pieces.dart';
+import '../ui/press.dart';
+import '../ui/swipe_reply.dart';
+import '../ui/toast.dart';
+import '../ui/tokens.dart';
 
+/// Everyone on one ride, talking.
+class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key,
     required this.myName,
@@ -25,681 +29,565 @@ class ChatScreen extends StatefulWidget {
     required this.otherName,
     required this.rideId,
   });
+  final String myName, myEmail, otherName, rideId;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  late io.Socket socket;
-  final TextEditingController _controller = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-  final FocusNode _focusNode = FocusNode();
-  final List<Map<String, dynamic>> messages = [];
-  final List<MapEntry<String, void Function(dynamic)>> _socketListeners = [];
-  Map<String, dynamic>? replyToMessage;
+  late final String _me = widget.myEmail.toLowerCase().trim();
+  final _text = TextEditingController(), _scroll = ScrollController(), _focus = FocusNode();
+  final List<Map<String, dynamic>> _messages = [];
+  final _heard = <MapEntry<String, void Function(dynamic)>>[];
+  Map<String, dynamic>? _replyTo;
+  RideView? _ride;
+  bool _loaded = false, _locating = false;
 
-  /// Unique local ID counter for optimistic messages so we can reconcile them
-  /// with the server-confirmed echo later.
-  int _localMsgId = 0;
-  Timer? _pollingTimer;
-
-  void _on(String event, void Function(dynamic) handler) {
-    SocketService().on(event, handler);
-    _socketListeners.add(MapEntry(event, handler));
-  }
-
-  /// False while the user has scrolled up to read older messages.
-  bool get _isAtBottom => !_scrollController.hasClients || _scrollController.offset < 80;
-
-  void _scrollToBottom({bool animate = true}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        if (animate) {
-          _scrollController.animateTo(
-            0.0,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-          );
-        } else {
-          _scrollController.jumpTo(0.0);
-        }
-      }
-    });
-  }
+  /// Numbers messages that were shown before the server confirmed them.
+  int _own = 0;
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
-    fetchChatHistory();
-    initSocket();
-    // 10-second background hidden refresh for BOTH phone and Chrome
-    _pollingTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (mounted) fetchChatHistory();
-    });
-  }
-
-  String participantsStr = "Loading...";
-
-  Future<void> fetchChatHistory() async {
-    try {
-      final data = await RideService.getRideById(widget.rideId);
-      if (!mounted) return;
-      final stayAtBottom = _isAtBottom;
-      final String myEmailLower = widget.myEmail.trim().toLowerCase();
-      
-      List<String> allParticipants = [];
-      if (data['riderName'] != null && data['riderEmail']?.toString().toLowerCase().trim() != myEmailLower) {
-        allParticipants.add(data['riderName']);
-      }
-      for (var p in (data['passengers'] ?? [])) {
-        if (p?.toString().toLowerCase().trim() != myEmailLower) {
-          // Try to get display name from riderDetails
-          String displayName = data['riderDetails']?[p]?['riderName'] ?? p;
-          allParticipants.add(displayName);
-        }
-      }
-        
-        setState(() {
-          participantsStr = allParticipants.join(', ');
-          if (participantsStr.isEmpty) participantsStr = "Empty Ride";
-
-          // Preserve any unsent optimistic messages across refreshes
-          final pendingMsgs = messages.where((m) => m['_localId'] != null).toList();
-          messages.clear();
-          if (data['chatMessages'] != null) {
-            final allMessages = data['chatMessages'] as List? ?? [];
-            final recentMessages = allMessages.length > 50
-                ? allMessages.sublist(allMessages.length - 50)
-                : allMessages;
-            
-            for (var msg in recentMessages) {
-              messages.add({
-                'sender': msg['sender'],
-                'senderEmail': msg['senderEmail'] ?? '',
-                'text': msg['text'],
-                'timestamp': msg['timestamp'],
-                'replyTo': msg['replyTo'],
-              });
-            }
-          }
-          // Re-add pending optimistic messages that weren't in the server response
-          for (final pending in pendingMsgs) {
-            final alreadyExists = messages.any((m) =>
-              m['senderEmail'] == pending['senderEmail'] &&
-              m['text'] == pending['text'] &&
-              m['timestamp'] == pending['timestamp']);
-            if (!alreadyExists) {
-              messages.add(pending);
-            }
-          }
-        });
-        
-        if (stayAtBottom) _scrollToBottom(animate: false);
-    } catch (e) {
-      debugPrint(e.toString());
-    }
-  }
-
-  void initSocket() {
-    socket = SocketService().socket;
-    
-    // Ensure we join the ride room (reference counted)
     SocketService().joinRide(widget.rideId);
-    
-    // If the socket disconnects and reconnects (especially on mobile), refetch chat history
-    SocketService().addReconnectCallback(fetchChatHistory);
-
-    _on('receive_message', (rawData) {
-      final data = SocketService.deepConvertMap(rawData);
-      if (mounted && data['rideId'] == widget.rideId) {
-        // Check if this message already exists (optimistic entry or duplicate echo).
-        // On mobile data, both room emit AND personal emit may arrive — dedup by
-        // matching timestamp + senderEmail + text.
-        int existingIdx = messages.indexWhere((m) =>
-          m['timestamp'] == data['timestamp'] &&
-          m['senderEmail'] == data['senderEmail'] &&
-          m['text'] == data['text']);
-          
-        if (existingIdx == -1) {
-          // Fallback: look for an optimistic message that hasn't been confirmed yet
-          existingIdx = messages.indexWhere((m) =>
-            m['_localId'] != null &&
-            m['senderEmail'] == data['senderEmail'] &&
-            m['text'] == data['text']
-          );
-        }
-        
-        if (existingIdx != -1) {
-          // Already have this message (optimistic or earlier echo) — update in place
-          setState(() {
-            // Preserve _localId if it was an optimistic message, but clear sending state
-            final localId = messages[existingIdx]['_localId'];
-            messages[existingIdx] = data;
-            if (localId != null) messages[existingIdx]['_localId'] = localId;
-          });
-        } else {
-          final stayAtBottom = _isAtBottom;
-          setState(() => messages.add(data));
-          if (stayAtBottom) _scrollToBottom();
-        }
-      }
-    });
-  }
-
-  Future<void> sendMessage() async {
-    final text = _controller.text.trim();
-    if (text.isEmpty) return;
-    _controller.clear();
-
-    final replyTo = replyToMessage;
-    setState(() => replyToMessage = null);
-    await _deliver(text, replyTo);
-  }
-
-  void _retry(Map<String, dynamic> message) {
-    setState(() => messages.remove(message));
-    _deliver(message['text'], message['replyTo']);
-  }
-
-  Future<void> _deliver(String text, Map<String, dynamic>? replyTo) async {
-    // ── Optimistic update: show the message IMMEDIATELY ──
-    final localId = ++_localMsgId;
-    final optimisticTimestamp = DateTime.now().toUtc().toIso8601String();
-    final optimisticMsg = <String, dynamic>{
-      'sender': widget.myName,
-      'senderEmail': widget.myEmail.toLowerCase().trim(),
-      'text': text,
-      'timestamp': optimisticTimestamp,
-      'replyTo': replyTo,
-      '_localId': localId,
-      '_sending': true,
-    };
-    setState(() => messages.add(optimisticMsg));
-    _scrollToBottom();
-
-    try {
-      final confirmed = await ChatService.sendMessage(
-        widget.rideId, widget.myName, widget.myEmail, text, '', replyTo: replyTo);
-      if (!mounted) return;
-
-      // Reconcile: replace the optimistic message with server-confirmed data
-      if (confirmed.isNotEmpty) {
-        setState(() {
-          final idx = messages.indexWhere((m) => m['_localId'] == localId);
-          if (idx != -1) {
-            messages[idx] = confirmed;
-            messages[idx]['_localId'] = localId;
-          }
-        });
-      }
-    } catch (e) {
-      debugPrint('Send message error: $e');
-      if (!mounted) return;
-      // Mark the optimistic message as failed
-      setState(() {
-        final idx = messages.indexWhere((m) => m['_localId'] == localId);
-        if (idx != -1) {
-          messages[idx]['_sending'] = false;
-          messages[idx]['_failed'] = true;
-        }
-      });
-      SnackbarUtil.show(context, 'Failed to send message. Tap it to retry.');
-    }
-  }
-
-  Future<void> _sendLocation() async {
-    try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        if (mounted) SnackbarUtil.show(context, 'Location services are disabled.');
-        return;
-      }
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) {
-          if (mounted) SnackbarUtil.show(context, 'Location permissions are denied.');
-          return;
-        }
-      }
-      if (permission == LocationPermission.deniedForever) {
-        if (mounted) SnackbarUtil.show(context, 'Location permissions are permanently denied.');
-        return;
-      }
-
-      Position position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.medium,
-          timeLimit: Duration(seconds: 10),
-        ),
-      );
-      if (!mounted) return;
-      
-      final text = "LOCATION:${position.latitude},${position.longitude}";
-      final replyTo = replyToMessage;
-      setState(() => replyToMessage = null);
-      await _deliver(text, replyTo);
-    } catch (e) {
-      debugPrint(e.toString());
-      if (mounted) SnackbarUtil.show(context, 'Failed to get location. Try again.');
-    }
-  }
-
-  String _formatTimestamp(String? isoString) {
-    if (isoString == null || isoString.isEmpty) return "";
-    try {
-      final dt = DateTime.parse(isoString).toLocal();
-      final hour = dt.hour;
-      final minute = dt.minute;
-      final ampm = hour >= 12 ? 'PM' : 'AM';
-      final hr12 = hour % 12 == 0 ? 12 : hour % 12;
-      final minStr = minute.toString().padLeft(2, '0');
-      return '$hr12:$minStr $ampm';
-    } catch (e) {
-      return isoString;
-    }
+    SocketService().addReconnectCallback(_load);
+    void hear(dynamic data) => _received(SocketService.deepConvertMap(data));
+    SocketService().on('receive_message', hear);
+    _heard.add(MapEntry('receive_message', hear));
+    _load();
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
   }
 
   @override
   void dispose() {
-    _pollingTimer?.cancel();
-    SocketService().removeReconnectCallback(fetchChatHistory);
-    SocketService().leaveRide(widget.rideId);
-    for (final entry in _socketListeners) {
-      SocketService().off(entry.key, entry.value);
+    _poll?.cancel();
+    SocketService().removeReconnectCallback(_load);
+    for (final h in _heard) {
+      SocketService().off(h.key, h.value);
     }
-    _socketListeners.clear();
-    _scrollController.dispose();
-    _controller.dispose();
-    _focusNode.dispose();
+    SocketService().leaveRide(widget.rideId);
+    _text.dispose();
+    _scroll.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
+  /// False while someone has scrolled up to read older messages.
+  bool get _atEnd => !_scroll.hasClients || _scroll.offset < 80;
+
+  void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (_scroll.hasClients && _scroll.offset > 0) _scroll.animateTo(0, duration: Motion.base, curve: Motion.out);
+  });
+
+  Future<void> _load() async {
+    try {
+      final data = await RideService.getRideById(widget.rideId);
+      if (!mounted) return;
+      final all = data['chatMessages'] as List? ?? const [];
+      final fresh = [
+        for (final m in all.skip(all.length > 50 ? all.length - 50 : 0))
+          {
+            'sender': m['sender'],
+            'senderEmail': m['senderEmail'] ?? '',
+            'text': m['text'],
+            'timestamp': m['timestamp'],
+            'replyTo': m['replyTo'],
+          },
+      ];
+      // Mine that the server doesn't know yet stay
+      final waiting = [
+        for (final m in _messages)
+          if (m['_own'] != null && !fresh.any((f) => _same(f, m))) m,
+      ];
+      setState(() {
+        _ride = RideView(data);
+        _loaded = true;
+        _messages
+          ..clear()
+          ..addAll(fresh)
+          ..addAll(waiting);
+      });
+    } catch (e) {
+      debugPrint('Chat did not load: $e');
+    }
+  }
+
+  static bool _same(Map a, Map b) =>
+      a['timestamp'] == b['timestamp'] && a['senderEmail'] == b['senderEmail'] && a['text'] == b['text'];
+
+  /// The same message can arrive twice, and my own comes back as an echo.
+  void _received(Map<String, dynamic> m) {
+    if (!mounted || m['rideId'] != widget.rideId) return;
+    var i = _messages.indexWhere((x) => _same(x, m));
+    if (i < 0) {
+      i = _messages.indexWhere(
+        (x) =>
+            x['_own'] != null &&
+            x['_sending'] == true &&
+            x['senderEmail'] == m['senderEmail'] &&
+            x['text'] == m['text'],
+      );
+    }
+    final stay = _atEnd;
+    setState(
+      () => i < 0
+          ? _messages.add(m)
+          : _messages[i] = {...m, if (_messages[i]['_own'] != null) '_own': _messages[i]['_own']},
+    );
+    if (i < 0 && stay) _toEnd();
+  }
+
+  void _send() {
+    final text = _text.text.trim();
+    if (text.isEmpty) return;
+    _text.clear();
+    _deliver(text);
+  }
+
+  void _again(Map<String, dynamic> m) {
+    setState(() {
+      _messages.remove(m);
+      _replyTo = m['replyTo'] is Map ? SocketService.deepConvertMap(m['replyTo']) : null;
+    });
+    _deliver(m['text'] as String);
+  }
+
+  /// Shows the message at once and settles it with the server after.
+  Future<void> _deliver(String text) async {
+    final reply = _replyTo, own = ++_own;
+    HapticFeedback.lightImpact();
+    setState(() {
+      _replyTo = null;
+      _messages.add({
+        'sender': widget.myName,
+        'senderEmail': _me,
+        'text': text,
+        'timestamp': DateTime.now().toUtc().toIso8601String(),
+        'replyTo': reply,
+        '_own': own,
+        '_sending': true,
+      });
+    });
+    _toEnd();
+    void settle(Map<String, dynamic> Function(Map<String, dynamic>) change) {
+      final i = _messages.indexWhere((m) => m['_own'] == own);
+      if (mounted && i >= 0) setState(() => _messages[i] = change(_messages[i]));
+    }
+
+    try {
+      final sent = await ChatService.sendMessage(
+        widget.rideId,
+        widget.myName,
+        widget.myEmail,
+        text,
+        '',
+        replyTo: reply,
+      );
+      settle((m) => {...(sent.isEmpty ? m : sent), '_own': own, '_sending': false});
+    } catch (e) {
+      debugPrint('Send: $e');
+      settle((m) => {...m, '_sending': false, '_failed': true});
+    }
+  }
+
+  Future<void> _sendPlace() async {
+    if (_locating) return;
+    setState(() => _locating = true);
+    final p = await LocationService.getCurrentPosition();
+    if (!mounted) return;
+    setState(() => _locating = false);
+    if (p == null) return Toast.bad(context, 'Turn on location for Ridify in Settings to send it.');
+    _deliver('LOCATION:${p.latitude},${p.longitude}');
+  }
+
+  void _reply(Map<String, dynamic> m) {
+    setState(() => _replyTo = {'sender': m['sender'], 'text': m['text']});
+    _focus.requestFocus();
+  }
+
+  static LatLng? _place(Object? text) {
+    final s = '$text';
+    if (!s.startsWith('LOCATION:')) return null;
+    final c = s.substring(9).split(',');
+    final lat = double.tryParse(c.first), lng = c.length == 2 ? double.tryParse(c[1]) : null;
+    return lat == null || lng == null ? null : LatLng(lat, lng);
+  }
+
+  static String _short(Object? text) => _place(text) == null ? '$text' : 'Shared location';
+
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    // Chat bubble colors
-    final myBubbleColor = isDark ? const Color(0xFF2C2C2C) : Colors.grey[300]!;
-    final otherBubbleColor = isDark ? const Color(0xFF1E1E1E) : Colors.white;
-    final myTextColor = isDark ? Colors.white : Colors.black87;
-    final otherTextColor = isDark ? Colors.white : Colors.black87;
-    final otherNameColor = isDark ? Colors.blue.shade300 : Colors.blue[800]!;
-    final timestampMyColor = isDark ? Colors.white70 : Colors.black54;
-    final timestampOtherColor = isDark ? Colors.white70 : Colors.black54;
-
-    // Input area
-    final inputBgColor = isDark ? const Color(0xFF1E1E1E) : Colors.grey[200]!;
-    final inputFieldColor = isDark ? const Color(0xFF2C2C2C) : Colors.white;
-    final inputTextColor = isDark ? Colors.white : Colors.black87;
-    final sendButtonColor = isDark ? const Color(0xFF2C2C2C) : Colors.black;
-
+    final c = context.c, r = _ride, leaves = r?.leaves;
+    final others = r == null
+        ? <String>[]
+        : [
+            if (!r.isDriver(_me)) r.driverName,
+            for (final p in r.riders)
+              if (p.email != _me && !p.dropped) p.name,
+          ];
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        iconTheme: const IconThemeData(color: Colors.white),
-        title: Row(
-          children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: isDark ? const Color(0xFF2C2C2C) : Colors.white,
-              child: Icon(Icons.group, color: isDark ? Colors.white : Colors.black),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    participantsStr,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 16),
-                  ),
-                const Text(
-                  "Ridify Member",
-                  style: TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
       body: Column(
         children: [
-          Expanded(
-            child: ListView.builder(
-              reverse: true,
-              controller: _scrollController,
-              padding: const EdgeInsets.all(20),
-              itemCount: messages.length,
-              itemBuilder: (context, index) {
-                final msg = messages[messages.length - 1 - index];
-                final bool isMe = (msg['senderEmail']?.toString().toLowerCase().trim() ?? '') == widget.myEmail.toLowerCase().trim();
-                return SwipeToReply(
-                  key: ValueKey('msg_${messages.length - 1 - index}'),
-                  onReply: () {
-                    _focusNode.unfocus();
-                    setState(() {
-                      replyToMessage = {
-                        'sender': msg['sender'],
-                        'text': msg['text'],
-                      };
-                    });
-                    Future.delayed(const Duration(milliseconds: 50), () {
-                      if (mounted) {
-                        _focusNode.requestFocus();
-                      }
-                    });
-                  },
-                  child: Align(
-                  alignment: isMe
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: GestureDetector(
-                    onTap: msg['_failed'] == true ? () => _retry(msg) : null,
-                    child: Container(
-                    constraints: BoxConstraints(
-                      maxWidth: MediaQuery.of(context).size.width * 0.75,
-                    ),
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isMe ? myBubbleColor : otherBubbleColor,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: IntrinsicWidth(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (!isMe)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text(
-                              msg['sender'] ?? "Unknown",
-                              textAlign: TextAlign.start,
-                              style: TextStyle(
-                                color: otherNameColor,
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        if (msg['replyTo'] != null)
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 6),
-                            clipBehavior: Clip.hardEdge,
-                            decoration: BoxDecoration(
-                              color: isDark ? Colors.black.withValues(alpha: 0.2) : (isMe ? Colors.white.withValues(alpha: 0.5) : Colors.black.withValues(alpha: 0.05)),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                border: Border(
-                                  left: BorderSide(
-                                    width: 4,
-                                    color: isDark ? (isMe ? Colors.white70 : Colors.blueAccent) : Colors.blue[800]!,
-                                  ),
-                                ),
-                              ),
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    msg['replyTo']['sender'] ?? 'Unknown',
-                                    style: TextStyle(color: isDark ? Colors.blue[300] : Colors.blue[800], fontSize: 12, fontWeight: FontWeight.bold),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    msg['replyTo']['text']?.toString().startsWith('LOCATION:') == true ? '📍 Location' : (msg['replyTo']['text'] ?? ''),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: isDark ? Colors.white70 : Colors.black87, fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        Builder(
-                          builder: (context) {
-                            final text = msg['text'] ?? "";
-                            if (text.startsWith("LOCATION:")) {
-                              final coords = text.substring(9).split(',');
-                              if (coords.length == 2) {
-                                final lat = double.tryParse(coords[0]);
-                                final lng = double.tryParse(coords[1]);
-                                if (lat != null && lng != null) {
-                                  return Align(
-                                    alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-                                    child: GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onTap: () async {
-                                        final url = Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng");
-                                        if (await canLaunchUrl(url)) {
-                                          await launchUrl(url, mode: LaunchMode.externalApplication);
-                                        }
-                                      },
-                                      child: Container(
-                                        height: 150,
-                                        width: 250,
-                                        margin: const EdgeInsets.only(top: 4.0, bottom: 4.0),
-                                        clipBehavior: Clip.hardEdge,
-                                        decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(12),
-                                        ),
-                                        child: Stack(
-                                          children: [
-                                            IgnorePointer(
-                                              child: FlutterMap(
-                                                options: MapOptions(
-                                                  initialCenter: LatLng(lat, lng),
-                                                  initialZoom: 15.0,
-                                                  interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
-                                                ),
-                                                children: [
-                                                  TileLayer(
-                                                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                                                    userAgentPackageName: 'com.example.ridify',
-                                                  ),
-                                                  MarkerLayer(
-                                                    markers: [
-                                                      Marker(
-                                                        point: LatLng(lat, lng),
-                                                        width: 40,
-                                                        height: 40,
-                                                        child: const Icon(Icons.location_on, color: Colors.red, size: 40),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                            Positioned(
-                                              bottom: 0,
-                                              left: 0,
-                                              right: 0,
-                                              child: Container(
-                                                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-                                                decoration: BoxDecoration(
-                                                  gradient: LinearGradient(
-                                                    begin: Alignment.bottomCenter,
-                                                    end: Alignment.topCenter,
-                                                    colors: [Colors.black.withValues(alpha: 0.7), Colors.transparent],
-                                                  ),
-                                                ),
-                                                child: const Row(
-                                                  children: [
-                                                    Icon(Icons.location_on, color: Colors.white, size: 16),
-                                                    SizedBox(width: 4),
-                                                    Text("Shared Location", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                            }
-                            return Text(
-                              text,
-                              textAlign: isMe ? TextAlign.end : TextAlign.start,
-                              style: TextStyle(
-                                color: isMe ? myTextColor : otherTextColor,
-                                fontSize: 15,
-                              ),
-                            );
-                          }
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
-                          children: [
-                            Text(
-                              _formatTimestamp(msg['timestamp']),
-                              style: TextStyle(
-                                color: isMe ? timestampMyColor : timestampOtherColor,
-                                fontSize: 10,
-                              ),
-                            ),
-                            if (isMe) ...[
-                              const SizedBox(width: 4),
-                              if (msg['_failed'] == true)
-                                const Icon(Icons.error_outline, size: 12, color: Colors.red)
-                              else if (msg['_sending'] == true)
-                                Icon(Icons.access_time, size: 12, color: timestampMyColor)
-                              else
-                                Icon(Icons.check, size: 14, color: timestampMyColor),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                    ),
-                    ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          if (replyToMessage != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              color: isDark ? const Color(0xFF2C2C2C) : Colors.grey[200],
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text("Replying to ${replyToMessage!['sender']}", style: TextStyle(color: isDark ? Colors.blue[300] : Colors.blue[800], fontSize: 12, fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 2),
-                        Text(
-                          replyToMessage!['text']?.toString().startsWith('LOCATION:') == true ? '📍 Location' : (replyToMessage!['text'] ?? ''),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: isDark ? Colors.white70 : Colors.black87, fontSize: 13),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.close, color: isDark ? Colors.white54 : Colors.black54, size: 20),
-                    onPressed: () => setState(() => replyToMessage = null),
-                  ),
-                ],
-              ),
-            ),
           Container(
-            padding: const EdgeInsets.all(15),
-            color: inputBgColor,
+            padding: EdgeInsets.fromLTRB(6, MediaQuery.paddingOf(context).top + 6, 16, 10),
+            decoration: BoxDecoration(
+              color: c.bg,
+              border: Border(bottom: BorderSide(color: c.line)),
+            ),
             child: Row(
               children: [
+                Pressable(
+                  onTap: () => Navigator.maybePop(context),
+                  label: 'Back',
+                  child: SizedBox.square(
+                    dimension: 48,
+                    child: Center(child: RIcon(Ic.back, size: 22, color: c.ink)),
+                  ),
+                ),
+                if (others.isNotEmpty) ...[
+                  SizedBox(
+                    width: 42 + 24.0 * (others.length > 3 ? 2 : others.length - 1),
+                    height: 42,
+                    child: Stack(
+                      children: [
+                        for (final (i, n) in others.take(3).indexed)
+                          Positioned(
+                            left: 24.0 * i,
+                            child: Avatar(n, size: 42, ring: c.bg),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                ],
                 Expanded(
-                  child: Focus(
-                    onKeyEvent: (FocusNode node, KeyEvent event) {
-                      if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.enter) {
-                        if (!HardwareKeyboard.instance.isShiftPressed) {
-                          sendMessage();
-                          return KeyEventResult.handled;
-                        }
-                      }
-                      return KeyEventResult.ignored;
-                    },
-                    child: TextField(
-                      controller: _controller,
-                      focusNode: _focusNode,
-                      showCursor: true,
-                      minLines: 1,
-                      maxLines: 5,
-                      keyboardType: TextInputType.multiline,
-                      textInputAction: TextInputAction.newline,
-                      style: TextStyle(color: inputTextColor),
-                      maxLength: kMaxMessageLength,
-                    decoration: InputDecoration(
-                      counterText: "",
-                      hintText: "Type a message...",
-                      hintStyle: TextStyle(color: inputTextColor.withValues(alpha: 0.5)),
-                      filled: true,
-                      fillColor: inputFieldColor,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(20),
-                        borderSide: BorderSide.none,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        others.isEmpty ? (_loaded ? 'Just you so far' : widget.otherName) : others.join(', '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: T.of(17, 700, color: c.ink, height: 1.25),
                       ),
-                    ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Material(
-                  color: sendButtonColor,
-                  shape: const CircleBorder(),
-                  clipBehavior: Clip.hardEdge,
-                  child: InkWell(
-                    onTap: _sendLocation,
-                    splashColor: Colors.white.withValues(alpha: 0.3),
-                    highlightColor: Colors.white.withValues(alpha: 0.1),
-                    child: const SizedBox(
-                      width: 50,
-                      height: 50,
-                      child: Icon(Icons.location_on, color: Colors.white),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Material(
-                  color: sendButtonColor,
-                  shape: const CircleBorder(),
-                  clipBehavior: Clip.hardEdge,
-                  child: InkWell(
-                    onTap: sendMessage,
-                    splashColor: Colors.white.withValues(alpha: 0.3),
-                    highlightColor: Colors.white.withValues(alpha: 0.1),
-                    child: const SizedBox(
-                      width: 50,
-                      height: 50,
-                      child: Icon(Icons.send, color: Colors.white),
-                    ),
+                      if (r != null)
+                        Text(
+                          'Ride to ${placeName(r.toFor(_me))}${leaves == null ? '' : ', ${clockLabel(leaves)}'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: T.small.copyWith(color: c.sub),
+                        ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
+          Expanded(
+            child: !_loaded && _messages.isEmpty
+                ? const Center(child: Dots())
+                : _messages.isEmpty
+                ? const Center(
+                    child: SingleChildScrollView(
+                      child: Blank(
+                        icon: Ic.chat,
+                        title: 'Say hello',
+                        text: 'Agree on where to meet. Everyone on this ride can read it.',
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    reverse: true,
+                    controller: _scroll,
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(14, 16, 14, 12),
+                    itemCount: _messages.length,
+                    itemBuilder: (context, i) => _bubble(_messages.length - 1 - i),
+                  ),
+          ),
+          _writer(c),
         ],
       ),
     );
   }
+
+  Widget _bubble(int i) {
+    final c = context.c, m = _messages[i];
+    String by(int k) => k < 0 || k >= _messages.length ? '' : '${_messages[k]['senderEmail']}'.toLowerCase().trim();
+    final mine = by(i) == _me, first = by(i - 1) != by(i), last = by(i + 1) != by(i);
+    final at = DateTime.tryParse('${m['timestamp']}')?.toLocal(), spot = _place(m['text']), reply = m['replyTo'];
+    final failed = m['_failed'] == true, name = '${m['sender'] ?? 'Someone'}';
+    final ink = mine ? c.onAccent : c.ink, faint = mine ? c.onAccent.withValues(alpha: .72) : c.sub;
+    const big = Radius.circular(20), small = Radius.circular(7);
+
+    final bubble = Container(
+      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .74),
+      padding: spot == null ? const EdgeInsets.fromLTRB(15, 10, 15, 11) : const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        color: mine ? c.accent : c.bg,
+        border: mine ? null : Border.all(color: c.line, width: 1.5),
+        borderRadius: BorderRadius.only(
+          topLeft: big,
+          topRight: big,
+          bottomLeft: mine || !last ? big : small,
+          bottomRight: mine && last ? small : big,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!mine && first)
+            Padding(
+              padding: EdgeInsets.fromLTRB(spot == null ? 0 : 9, spot == null ? 0 : 5, 0, 3),
+              child: Text(name, style: T.of(14, 700, color: c.ink)),
+            ),
+          if (reply is Map)
+            Container(
+              margin: EdgeInsets.fromLTRB(spot == null ? 0 : 6, 2, spot == null ? 0 : 6, 7),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: mine ? c.onAccent.withValues(alpha: .16) : c.soft,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  RIcon(Ic.reply, size: 14, color: faint),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      '${reply['sender'] ?? 'Someone'}: ${_short(reply['text'])}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: T.of(14, 500, color: faint, height: 1.25),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (spot == null)
+            Text('${m['text'] ?? ''}', style: T.of(17, 500, color: ink, height: 1.3))
+          else
+            _SharedPlace(spot, ink: ink),
+        ],
+      ),
+    );
+
+    Widget row = Padding(
+      padding: EdgeInsets.only(top: first ? 10 : 3),
+      child: Row(
+        mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (!mine) ...[
+            SizedBox(
+              width: 32,
+              child: last ? Padding(padding: const EdgeInsets.only(bottom: 22), child: Avatar(name, size: 32)) : null,
+            ),
+            const SizedBox(width: 9),
+          ],
+          Column(
+            crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            children: [
+              failed ? Pressable(onTap: () => _again(m), label: 'Not sent. Try again', child: bubble) : bubble,
+              if (failed)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 0),
+                  child: Text('Not sent. Tap to try again', style: T.of(13, 650, color: c.bad)),
+                )
+              else if (last && at != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 0),
+                  child: Text(
+                    m['_sending'] == true ? 'Sending' : clockLabel(at),
+                    style: T.of(13, 450, color: c.sub, height: 1.25),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+    // Only what was just written moves in; old messages are simply there
+    if (at != null && DateTime.now().difference(at).inMilliseconds < 1600) {
+      row = Arrive(from: 16, duration: Motion.base, child: row);
+    }
+    return SwipeToReply(
+      key: ValueKey(m['_own'] ?? '${m['timestamp']}${m['senderEmail']}${m['text']}'),
+      onReply: () => _reply(m),
+      child: row,
+    );
+  }
+
+  Widget _writer(Palette c) => Container(
+    color: c.bg,
+    padding: EdgeInsets.fromLTRB(
+      14,
+      8,
+      14,
+      MediaQuery.viewInsetsOf(context).bottom > 0 ? 10 : MediaQuery.paddingOf(context).bottom + 8,
+    ),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedSize(
+          duration: Motion.fast,
+          curve: Motion.out,
+          alignment: Alignment.bottomCenter,
+          child: _replyTo == null
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(left: 6, bottom: 4),
+                  child: Row(
+                    children: [
+                      RIcon(Ic.reply, size: 18, color: c.sub),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Replying to ${_replyTo!['sender']}', style: T.of(14, 700, color: c.ink)),
+                            Text(
+                              _short(_replyTo!['text']),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.small.copyWith(color: c.sub),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Pressable(
+                        onTap: () => setState(() => _replyTo = null),
+                        label: 'Stop replying',
+                        child: SizedBox.square(
+                          dimension: 44,
+                          child: Center(child: RIcon(Ic.close, size: 18, color: c.sub)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 50),
+                decoration: BoxDecoration(color: c.soft, borderRadius: BorderRadius.circular(25)),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Focus(
+                        onKeyEvent: (_, e) {
+                          // A hardware keyboard sends with Enter, Shift+Enter makes a line
+                          if (e is KeyDownEvent &&
+                              e.logicalKey == LogicalKeyboardKey.enter &&
+                              !HardwareKeyboard.instance.isShiftPressed) {
+                            _send();
+                            return KeyEventResult.handled;
+                          }
+                          return KeyEventResult.ignored;
+                        },
+                        child: TextField(
+                          controller: _text,
+                          focusNode: _focus,
+                          minLines: 1,
+                          maxLines: 5,
+                          maxLength: kMaxMessageLength,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          textCapitalization: TextCapitalization.sentences,
+                          style: T.of(17, 500, color: c.ink),
+                          decoration: InputDecoration(
+                            isCollapsed: true,
+                            contentPadding: const EdgeInsets.fromLTRB(18, 14, 6, 14),
+                            border: InputBorder.none,
+                            counterText: '',
+                            hintText: 'Message',
+                            hintStyle: T.of(17, 450, color: c.sub),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Pressable(
+                      onTap: _sendPlace,
+                      label: 'Send where I am',
+                      child: SizedBox.square(
+                        dimension: 50,
+                        child: Center(child: _locating ? const Dots(size: 5) : RIcon(Ic.pin, size: 21, color: c.ink)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 9),
+            RoundButton(Ic.send, label: 'Send', size: 50, fill: c.accent, ink: c.onAccent, onTap: _send),
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
+class _SharedPlace extends StatelessWidget {
+  const _SharedPlace(this.at, {required this.ink});
+  final LatLng at;
+  final Color ink;
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+    onTap: () => launchUrl(
+      Uri.parse('https://www.google.com/maps/search/?api=1&query=${at.latitude},${at.longitude}'),
+      mode: LaunchMode.externalApplication,
+    ),
+    label: 'Shared location, open in Maps',
+    child: SizedBox(
+      width: 250,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: SizedBox(
+              height: 140,
+              child: IgnorePointer(
+                child: FlutterMap(
+                  options: MapOptions(
+                    initialCenter: at,
+                    initialZoom: 15,
+                    backgroundColor: MapTiles.blank,
+                    backgroundGridOptions: null,
+                    interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
+                  ),
+                  children: [
+                    const MapTiles(),
+                    MarkerLayer(markers: [spotMarker(at, start: true)]),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(9, 9, 9, 7),
+            child: Row(
+              children: [
+                RIcon(Ic.pin, size: 17, color: ink),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('Shared location', style: T.of(15, 700, color: ink)),
+                ),
+                Text('© OpenStreetMap', style: T.of(11, 450, color: ink.withValues(alpha: .7))),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

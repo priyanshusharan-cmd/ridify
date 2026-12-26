@@ -1,224 +1,94 @@
-import '../services/ride_service.dart';
-import '../services/auth_service.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../core/ride_view.dart';
 import '../core/socket_service.dart';
-import 'find_ride_screen.dart';
-import 'offer_ride_screen.dart';
+import '../core/utils.dart';
+import '../main.dart';
+import '../services/api_client.dart';
+import '../services/auth_service.dart';
+import '../services/ride_service.dart';
+import '../services/token_service.dart';
+import '../ui/controls.dart';
+import '../ui/film.dart';
+import '../ui/icons.dart';
+import '../ui/motion.dart';
+import '../ui/pieces.dart';
+import '../ui/press.dart';
+import '../ui/tokens.dart';
+import 'driver_completing_screen.dart';
+import 'home_tab.dart';
 import 'profile_screen.dart';
 import 'ride_history_screen.dart';
-import '../widgets/active_rides_tab.dart';
-
-import '../services/token_service.dart';
-import '../services/api_client.dart';
-import '../core/utils.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../widgets/home/action_card.dart';
-import '../widgets/home/earnings_display.dart';
-import '../widgets/home/safety_banner.dart';
-import '../widgets/home/ridify_app_bar_title.dart';
-import '../main.dart';
 import 'rider_completing_screen.dart';
-import 'driver_completing_screen.dart';
-import 'admin_panel_screen.dart';
-import 'login_screen.dart';
+import 'rides_tab.dart';
+import 'root_screen.dart';
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Animation constants
-//
-//  STARTUP Timeline (controller 0.0 → 1.0, total = 5 s):
-//
-//    0.000 → 0.600  Phase 1  – car enters from far-left (-200 px, fully hidden),
-//                              sweeps across screen, "paints" Ridify text as its
-//                              BACK BUMPER passes each letter, then exits fully
-//                              off the right edge.
-//                              Curve: easeIn  → stationary start, fastest exit.
-//
-//    0.600 → 0.605  Teleport – car snaps instantly back to x = -200 (invisible).
-//
-//    0.605 → 1.000  Phase 2  – car drives in from far-left again, decelerates
-//                              and comes to a dead stop exactly to the right of
-//                              "Ridify".  No second adjustment.
-//                              Curve: easeOut → fast entry, smooth dead-stop.
-//
-//  VICTORY LAP Timeline (controller 0.0 → 1.0, total = 3 s):
-//
-//    0.000 → 0.450  Phase A  – car accelerates from parking spot, exits right.
-//                              Curve: easeIn  → smooth departure, fastest exit.
-//
-//    0.450 → 0.500  Teleport – car snaps instantly back to x = _kCarOffLeft.
-//
-//    0.500 → 1.000  Phase B  – car enters from left, decelerates, re-parks.
-//                              Curve: easeOut → fast entry, smooth dead-stop.
-//
-//    Text stays fully visible (revealFactor = 1.0) for the entire victory lap.
-// ─────────────────────────────────────────────────────────────────────────────
-// Animation parameters are mostly encapsulated in RidifyAppBarTitle.
-
+/// The four tabs. Home is see-through, so the film shows behind it.
 class HomeScreen extends StatefulWidget {
-  final String userName;
-  final String userAge;
-  final String userEmail;
-  final bool isAdmin;
-  final String verificationStatus;
+  const HomeScreen({super.key, required this.account, required this.shift, this.late = Duration.zero});
 
-  const HomeScreen({
-    super.key,
-    required this.userName,
-    required this.userAge,
-    required this.userEmail,
-    this.isAdmin = false,
-    this.verificationStatus = 'none',
-  });
+  final Account account;
+  final ValueNotifier<double> shift;
 
-  static void resetStartupAnimation() {
-    _HomeScreenState._hasPlayedStartupAnimation = false;
+  /// How long to let the film move before the page arrives on top of it.
+  final Duration late;
+
+  /// Where the film ends on home: as low as the cards below it allow.
+  static double cutFor(Size screen, EdgeInsets safe) {
+    final top = screen.height - Tabs.heightFor(safe) - HomeTab.contentHeight;
+    return top.clamp(safe.top + 150, screen.height * .5) + HomeTab.overlap;
   }
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-// TickerProviderStateMixin (not Single) because we now have TWO controllers.
-class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
-  int _currentIndex = 0;
+class _HomeScreenState extends State<HomeScreen> {
+  int _tab = 0;
+  final _seen = <int>{0};
   List<dynamic> allRides = [];
+  bool _loaded = false;
+  bool _offline = false;
   Timer? _expirationTimer;
   Timer? _pollingTimer;
 
-
-  // ── Easter Egg state ───────────────────────────────────────────────────────
-  int _homeTapCount = 0;
-  DateTime _lastHomeTapTime = DateTime.now();
-
-  // ── Startup animation ──────────────────────────────────────────────────────
-  late AnimationController _startupController;
-  static bool _hasPlayedStartupAnimation = false;
-
-  // ── Victory Lap animation ──────────────────────────────────────────────────
-  late AnimationController _victoryController;
-
-  /// True while the victory lap car is in motion.
-  /// Extra taps are ignored while this is true (anti-spam guard).
-  bool _isVictoryLapRunning = false;
-  
   final List<MapEntry<String, void Function(dynamic)>> _socketListeners = [];
-  
+
   void _onSocket(String event, void Function(dynamic) handler) {
     SocketService().on(event, handler);
     _socketListeners.add(MapEntry(event, handler));
   }
 
-  /// Exact pixel width of the "Ridify" label, measured once at startup via
-  /// TextPainter using the identical TextStyle as the real Text widget.
-  late final double _ridifyTextWidth;
+  String get _me => widget.account.email;
+  late String _verificationStatus = widget.account.verification;
+  late String _userName = widget.account.name;
+  late String _userAge = widget.account.age;
 
-  /// X-coordinate of the car's LEFT edge when it is parked (startup Phase 2 final pos).
-  late final double _parkingX;
+  // Tap Home three times and the car goes for a drive
+  int _homeTaps = 0;
+  DateTime _lastHomeTap = DateTime.fromMillisecondsSinceEpoch(0);
 
-  late String _verificationStatus;
-  late String _userName;
-  late String _userAge;
-  // ── initState ──────────────────────────────────────────────────────────────
   @override
   void initState() {
     super.initState();
-    _verificationStatus = widget.verificationStatus;
-    _userName = widget.userName;
-    _userAge = widget.userAge;
     _initSocket();
     fetchRides();
     _fetchProfile();
-    
-    // Register reconnect callback so we always re-fetch on socket reconnect
+    // Rides change while we are cut off, so load them again on reconnect
     SocketService().addReconnectCallback(_onSocketReconnect);
-    
-    // Rebuild every minute to update "expires in" text
-    _expirationTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() {});
-    });
-
-    // Fallback polling every 10 seconds on Web, as requested
-    if (kIsWeb) {
-      _pollingTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-        if (mounted) fetchRides();
-      });
-    }
-
-    // Measure "Ridify" exactly once so parkingX is always pixel-perfect.
-    final tp = TextPainter(
-      text: const TextSpan(
-        text: 'Ridify',
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: 28,
-          fontWeight: FontWeight.bold,
-          letterSpacing: -1,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    _ridifyTextWidth = tp.width;
-    _parkingX = _ridifyTextWidth + 8.0; // 8.0 is the gap
-
-    // Startup controller – runs linearly; all easing is applied per-phase.
-    _startupController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 5000),
-    );
-
-    if (!_hasPlayedStartupAnimation) {
-      _startupController.forward();
-      _hasPlayedStartupAnimation = true;
-    } else {
-      _startupController.value = 1.0;
-    }
-
-    // Victory lap controller – 3 s total.
-    _victoryController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 3000),
-    );
+    // Keeps "Today" and expired offers right as time passes
+    _expirationTimer = Timer.periodic(const Duration(minutes: 1), (_) => mounted ? setState(() {}) : null);
+    if (kIsWeb) _pollingTimer = Timer.periodic(const Duration(seconds: 10), (_) => mounted ? fetchRides() : null);
   }
 
   void _onSocketReconnect() {
     if (mounted) fetchRides();
   }
 
-  // ── Animation helpers (extracted to RidifyAppBarTitle) ─────────
-
-
-  // ── Victory Lap trigger ────────────────────────────────────────────────────
-
-  void _handleEasterEggTap() {
-    final now = DateTime.now();
-    if (now.difference(_lastHomeTapTime).inMilliseconds < 500) {
-      _homeTapCount++;
-    } else {
-      _homeTapCount = 1;
-    }
-    _lastHomeTapTime = now;
-    
-    if (_homeTapCount >= 3) {
-      _triggerVictoryLap();
-      _homeTapCount = 0;
-    }
-  }
-
-  /// Starts the victory lap.  Silently ignored if:
-  ///   • The startup animation is still playing (car is busy).
-  ///   • A victory lap is already in progress (anti-spam guard).
-  void _triggerVictoryLap() {
-    if (_isVictoryLapRunning) return;
-    if (_startupController.isAnimating) return;
-
-    setState(() => _isVictoryLapRunning = true);
-
-    _victoryController.forward(from: 0.0).then((_) {
-      if (mounted) setState(() => _isVictoryLapRunning = false);
-    });
-  }
+  void _celebrate() => MountainFilm.instance.during(Future<void>.delayed(const Duration(seconds: 2)));
 
   // ── Data fetching ──────────────────────────────────────────────────────────
   void _upsertRide(Map<String, dynamic> rideData) {
@@ -238,15 +108,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Future<void> fetchRides() async {
     try {
       final rides = await RideService.getAllRides();
-      if (mounted) setState(() => allRides = rides);
+      if (mounted) {
+        setState(() {
+          allRides = rides;
+          _loaded = true;
+          _offline = false;
+        });
+      }
     } catch (e) {
-      debugPrint("❌ Fetch Error: $e");
+      debugPrint('Rides did not load: $e');
+      if (mounted) setState(() => _offline = true);
     }
   }
 
   Future<void> _fetchProfile() async {
     try {
-      final profile = await AuthService.getProfile(widget.userEmail);
+      final profile = await AuthService.getProfile(_me);
       if (mounted) {
         setState(() {
           _userName = profile['name'] ?? _userName;
@@ -259,17 +136,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         await prefs.setString('verification_status', _verificationStatus);
       }
     } catch (e) {
-      debugPrint("❌ Fetch Profile Error: $e");
+      debugPrint("Profile did not load: $e");
     }
   }
 
   Future<void> _initSocket() async {
     final accessToken = await TokenService.getAccessToken();
     if (accessToken == null || !mounted) return; // Not logged in
-    
+
     final socketService = SocketService();
     socketService.onTokenRejected = ApiClient.renewAfterSocketRejection;
-    socketService.registerUser(widget.userEmail, accessToken); // Pass token
+    socketService.registerUser(_me, accessToken); // Pass token
 
     // Helper to safely extract and deep-convert ride data from socket payloads
     Map<String, dynamic>? rideFromEvent(dynamic data) {
@@ -319,18 +196,27 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         if (ride != null) {
           _upsertRide(ride);
           final droppedUser = map['riderName']?.toString().toLowerCase().trim();
-          final myEmailLower = widget.userEmail.toLowerCase().trim();
+          final myEmailLower = _me.toLowerCase().trim();
           if (droppedUser == myEmailLower) {
             final rideId = ride['rideId'] ?? ride['_id'];
             if (rideId != null && !navigatedRides.contains(rideId)) {
               navigatedRides.add(rideId);
               if (navigatorKey.currentState != null) {
-                final int fare = totalFareOf(ride['riderDetails']?[myEmailLower], fallback: (map['fare'] as num?)?.toInt() ?? 0);
-                navigatorKey.currentState!.push(MaterialPageRoute(
-                  builder: (_) => RiderCompletingScreen(
-                    isDriver: false, rideId: rideId, myName: _userName, myEmail: widget.userEmail, fareAmount: fare, initialRideData: ride
-                  )
-                ));
+                final int fare = totalFareOf(
+                  ride['riderDetails']?[myEmailLower],
+                  fallback: (map['fare'] as num?)?.toInt() ?? 0,
+                );
+                navigatorKey.currentState!.push(
+                  MaterialPageRoute(
+                    builder: (_) => RiderCompletingScreen(
+                      rideId: rideId,
+                      myName: _userName,
+                      myEmail: _me,
+                      fareAmount: fare,
+                      initialRideData: ride,
+                    ),
+                  ),
+                );
               }
             }
           }
@@ -344,18 +230,29 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         if (ride != null) {
           _upsertRide(ride);
           final kickedUser = map['kickedUser']?.toString().toLowerCase().trim();
-          final myEmailLower = widget.userEmail.toLowerCase().trim();
+          final myEmailLower = _me.toLowerCase().trim();
           if (kickedUser == myEmailLower) {
             final rideId = ride['rideId'] ?? ride['_id'];
             if (rideId != null && !navigatedRides.contains(rideId)) {
               navigatedRides.add(rideId);
               final ctx = navigatorKey.currentContext;
               if (ctx != null) {
-                showDialog(
-                  context: ctx, barrierDismissible: false, builder: (_) => AlertDialog(
-                    title: const Text("Removed from Ride"), content: const Text("The driver has removed you from this ride."),
-                    actions: [TextButton(onPressed: () { Navigator.pop(ctx); Navigator.popUntil(ctx, (route) => route.isFirst); }, child: const Text("OK", style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)))],
-                  )
+                Navigator.popUntil(ctx, (route) => route.isFirst);
+                showSheet<void>(
+                  ctx,
+                  builder: (s) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text('You’re no longer on this ride', style: T.heading.copyWith(color: s.c.ink)),
+                      const SizedBox(height: 8),
+                      Text(
+                        'The driver removed you from it. You can look for another ride any time.',
+                        style: T.of(16, 450, color: s.c.sub, height: 1.4),
+                      ),
+                      const SizedBox(height: 22),
+                      RButton('OK', onTap: () => Navigator.pop(s)),
+                    ],
+                  ),
                 );
               }
             }
@@ -380,22 +277,27 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         if (ride != null) {
           _upsertRide(ride);
           final driverEmail = ride['riderEmail']?.toString().toLowerCase().trim();
-          final myEmailLower = widget.userEmail.toLowerCase().trim();
-          
+          final myEmailLower = _me.toLowerCase().trim();
+
           final rideId = ride['rideId'] ?? ride['_id'];
           if (rideId != null && !navigatedRides.contains(rideId)) {
             if (driverEmail == myEmailLower) {
               navigatedRides.add(rideId);
               if (navigatorKey.currentState != null) {
-                navigatorKey.currentState!.pushAndRemoveUntil(MaterialPageRoute(
-                  builder: (_) => DriverCompletingScreen(rideId: rideId, initialRideData: ride)
-                ), (route) => route.isFirst);
+                navigatorKey.currentState!.pushAndRemoveUntil(
+                  MaterialPageRoute(
+                    builder: (_) => DriverCompletingScreen(rideId: rideId, initialRideData: ride),
+                  ),
+                  (route) => route.isFirst,
+                );
               }
             } else {
               // Check if I was a passenger
-              final List<String> passengers = (ride['passengers'] as List?)?.map((e) => e.toString().toLowerCase().trim()).toList() ?? [];
-              final List<String> dropped = (ride['droppedPassengers'] as List?)?.map((e) => e.toString().toLowerCase().trim()).toList() ?? [];
-              
+              final List<String> passengers =
+                  (ride['passengers'] as List?)?.map((e) => e.toString().toLowerCase().trim()).toList() ?? [];
+              final List<String> dropped =
+                  (ride['droppedPassengers'] as List?)?.map((e) => e.toString().toLowerCase().trim()).toList() ?? [];
+
               if (passengers.contains(myEmailLower) || dropped.contains(myEmailLower)) {
                 navigatedRides.add(rideId);
                 if (navigatorKey.currentState != null) {
@@ -403,12 +305,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   final uemailDot = myEmailLower.replaceAll('.', '_dot_');
                   final details = riderDetails?[myEmailLower] ?? riderDetails?[uemailDot];
                   final int fare = totalFareOf(details, fallback: (ride['fare'] as num?)?.toInt() ?? 0);
-                  
-                  navigatorKey.currentState!.pushAndRemoveUntil(MaterialPageRoute(
-                    builder: (_) => RiderCompletingScreen(
-                      isDriver: false, rideId: rideId, myName: _userName, myEmail: widget.userEmail, fareAmount: fare, initialRideData: ride
-                    )
-                  ), (route) => route.isFirst);
+
+                  navigatorKey.currentState!.pushAndRemoveUntil(
+                    MaterialPageRoute(
+                      builder: (_) => RiderCompletingScreen(
+                        rideId: rideId,
+                        myName: _userName,
+                        myEmail: _me,
+                        fareAmount: fare,
+                        initialRideData: ride,
+                      ),
+                    ),
+                    (route) => route.isFirst,
+                  );
                 }
               }
             }
@@ -426,21 +335,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         } else if (data is List && data.isNotEmpty && data.first is Map) {
           excludedEmail = data.first['excludedEmail']?.toString().toLowerCase().trim();
         }
-        
-        final myEmailLower = widget.userEmail.toLowerCase().trim();
-        
+
+        final myEmailLower = _me.toLowerCase().trim();
+
         if (excludedEmail != null && myEmailLower == excludedEmail) {
           // If we are the admin, just clear rides from the local list but stay on current screen
           setState(() => allRides = []);
         } else {
-          TokenService.clearTokens().then((_) {
-            if (navigatorKey.currentState != null) {
-              navigatorKey.currentState!.pushAndRemoveUntil(
-                MaterialPageRoute(builder: (_) => const LoginScreen()),
-                (route) => false,
-              );
-            }
-          });
+          TokenService.clearTokens().then((_) => RootScreen.signedOut());
         }
       }
     });
@@ -448,244 +350,227 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    _startupController.dispose();
-    _victoryController.dispose();
-    // Clean up only our specific listeners
-    final socketService = SocketService();
+    // Clean up only our own listeners
+    final socket = SocketService();
     for (final entry in _socketListeners) {
-      socketService.off(entry.key, entry.value);
+      socket.off(entry.key, entry.value);
     }
     _socketListeners.clear();
-    socketService.removeReconnectCallback(_onSocketReconnect);
+    socket.removeReconnectCallback(_onSocketReconnect);
     _expirationTimer?.cancel();
     _pollingTimer?.cancel();
-
     super.dispose();
   }
 
-  // ── Build ──────────────────────────────────────────────────────────────────
+  void _openTab(int i) {
+    if (i == _tab) {
+      if (i != 0) return;
+      final now = DateTime.now();
+      _homeTaps = now.difference(_lastHomeTap).inMilliseconds < 500 ? _homeTaps + 1 : 1;
+      _lastHomeTap = now;
+      if (_homeTaps >= 3) {
+        _homeTaps = 0;
+        HapticFeedback.lightImpact();
+        _celebrate();
+      }
+      return;
+    }
+    HapticFeedback.selectionClick();
+    setState(() {
+      _tab = i;
+      _seen.add(i);
+    });
+    MountainFilm.instance.covered = i != 0;
+  }
+
+  int get _waiting => allRides
+      .whereType<Map<String, dynamic>>()
+      .map(RideView.new)
+      .where((r) => r.isDriver(_me) && !r.cancelled && !r.finished && !r.expired)
+      .fold(0, (n, r) => n + r.requests.length);
+
   @override
   Widget build(BuildContext context) {
-    int requestsForMeCount = 0;
-    for (final r in allRides.where(
-      (r) {
-        if (r['riderEmail'] != widget.userEmail ||
-            r['status'] == 'cancelled' ||
-            r['status'] == 'completed') {
-          return false;
-        }
-        if (r['expiresAt'] != null) {
-          final expiresAt = r['expiresAt'] is int
-              ? r['expiresAt'] as int
-              : int.tryParse(r['expiresAt'].toString()) ?? 0;
-          if (expiresAt > 0 && DateTime.now().millisecondsSinceEpoch > expiresAt) {
-            return false;
-          }
-        }
-        return true;
-      },
-    )) {
-      requestsForMeCount += (r['requests'] as List?)?.length ?? 0;
-    }
-
-    final List<Widget> pages = [
-      _buildHomeTab(),
-      ActiveRidesTab(
+    final pages = <Widget Function()>[
+      () => HomeTab(
+        name: _userName,
+        email: _me,
         rides: allRides,
+        loaded: _loaded,
+        offline: _offline,
+        isAdmin: widget.account.isAdmin,
+        late: widget.late,
+        shift: widget.shift,
+        onRefresh: fetchRides,
+        onPosted: _celebrate,
+        onTab: _openTab,
+      ),
+      () => RidesTab(
+        rides: allRides,
+        loaded: _loaded,
         myName: _userName,
-        myEmail: widget.userEmail,
+        myEmail: _me,
         onRefresh: fetchRides,
-        onGoHome: () => setState(() => _currentIndex = 0),
+        onGoHome: () => _openTab(0),
       ),
-      RideHistoryScreen(
-        userName: _userName,
-        userEmail: widget.userEmail,
-        allRides: allRides,
-        onRefresh: fetchRides,
-      ),
-      ProfileScreen(
+      () => RideHistoryScreen(userName: _userName, userEmail: _me, allRides: allRides, onRefresh: fetchRides),
+      () => ProfileScreen(
         userName: _userName,
         userAge: _userAge,
-        userEmail: widget.userEmail,
-        isAdmin: widget.isAdmin,
+        userEmail: _me,
+        isAdmin: widget.account.isAdmin,
         verificationStatus: _verificationStatus,
-        onVerificationStatusChanged: (status) {
-          if (mounted) setState(() => _verificationStatus = status);
-        },
+        onVerificationStatusChanged: (status) => mounted ? setState(() => _verificationStatus = status) : null,
         onProfileChanged: _fetchProfile,
       ),
     ];
 
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: AppBar(
-        backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
-        elevation: 0,
-        centerTitle: false,
-        titleSpacing: 24,
-        title: RidifyAppBarTitle(
-          startupController: _startupController,
-          victoryController: _victoryController,
-          isVictoryLapRunning: _isVictoryLapRunning,
-          ridifyTextWidth: _ridifyTextWidth,
-          parkingX: _parkingX,
-          onCarTapped: _handleEasterEggTap,
-        ),
-        actions: [
-          if (widget.isAdmin)
-            IconButton(
-              icon: const Icon(Icons.admin_panel_settings, color: Colors.amber),
-              tooltip: 'Admin Panel',
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const AdminPanelScreen()),
-                );
-              },
+    return PopScope(
+      canPop: _tab == 0,
+      onPopInvokedWithResult: (done, _) => done ? null : _openTab(0),
+      child: Column(
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                for (var i = 0; i < pages.length; i++)
+                  if (_seen.contains(i)) _TabPage(on: i == _tab, solid: i != 0, child: pages[i]()),
+              ],
             ),
-        ],
-      ),
-      body: IndexedStack(
-        index: _currentIndex,
-        children: pages,
-      ),
-      bottomNavigationBar: BottomNavigationBar(
-        backgroundColor: Theme.of(context).bottomNavigationBarTheme.backgroundColor,
-        currentIndex: _currentIndex,
-        onTap: (index) {
-          // ── Easter Egg ───────────────────────────────────────────────────
-          // If the user is already on the Home tab and taps Home rapidly 3 times,
-          // trigger the Victory Lap.
-          if (index == 0 && _currentIndex == 0) {
-            _handleEasterEggTap();
-            return; // don't call setState – we're already on index 0
-          }
-          setState(() => _currentIndex = index);
-        },
-        type: BottomNavigationBarType.fixed,
-        selectedItemColor: Theme.of(context).bottomNavigationBarTheme.selectedItemColor,
-        unselectedItemColor: Theme.of(context).bottomNavigationBarTheme.unselectedItemColor,
-        items: [
-          const BottomNavigationBarItem(icon: Icon(Icons.home), label: "Home"),
-          BottomNavigationBarItem(
-            icon: Badge(
-              isLabelVisible: requestsForMeCount > 0,
-              label: Text('$requestsForMeCount'),
-              child: const Icon(Icons.directions_car),
-            ),
-            label: "Rides",
           ),
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.receipt_long),
-            label: "History",
-          ),
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.person),
-            label: "Account",
+          Arrive(
+            delay: widget.late + const Duration(milliseconds: 120),
+            from: 24,
+            child: Tabs(at: _tab, waiting: _waiting, onTap: _openTab),
           ),
         ],
       ),
     );
   }
+}
 
-  // ── Home tab ───────────────────────────────────────────────────────────────
-  Widget _buildHomeTab() {
-    double totalEarnings = 0;
-    double totalSpending = 0;
+/// One tab. It keeps its place while hidden, and fades in when chosen.
+class _TabPage extends StatefulWidget {
+  const _TabPage({required this.on, required this.solid, required this.child});
+  final bool on, solid;
+  final Widget child;
 
-    final lowerUserEmail = widget.userEmail.trim().toLowerCase();
-    
-    for (final ride in allRides) {
-      if (ride['status'] == 'completed') {
-        final List dropped = (ride['droppedPassengers'] as List?)?.map((e) => e.toString().toLowerCase()).toList() ?? [];
-        final Map? riderDetails = ride['riderDetails'] as Map?;
-        final double baseFare = double.tryParse(ride['fare'].toString()) ?? 0.0;
+  @override
+  State<_TabPage> createState() => _TabPageState();
+}
 
-        if (ride['riderEmail']?.toString().toLowerCase().trim() == lowerUserEmail || ride['riderEmail'] == widget.userEmail) {
-          // Driver earnings
-          for (final p in dropped) {
-            if (riderDetails != null && riderDetails[p] != null) {
-              totalEarnings += totalFareOf(riderDetails[p]);
-            } else {
-              final Map? allocations = ride['seatAllocations'] as Map?;
-              final int seats = (allocations?[p] as num?)?.toInt() ?? 1;
-              totalEarnings += baseFare * seats;
-            }
-          }
-        } else if (dropped.contains(lowerUserEmail)) {
-          // Passenger spending
-          final uemailDot = lowerUserEmail.replaceAll('.', '_dot_');
-          final details = riderDetails?[lowerUserEmail] ?? riderDetails?[uemailDot];
-          
-          if (details != null && details['fare'] != null) {
-            totalSpending += totalFareOf(details);
-          } else {
-            final Map? allocations = ride['seatAllocations'] as Map?;
-            final int mySeats = (allocations?[lowerUserEmail] as num?)?.toInt() ?? 1;
-            totalSpending += baseFare * mySeats;
-          }
-        }
-      }
-    }
+class _TabPageState extends State<_TabPage> with SingleTickerProviderStateMixin {
+  late final _show = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+    value: widget.solid ? 0 : 1,
+  );
+  late final _ease = CurvedAnimation(parent: _show, curve: Curves.easeOut);
 
-    return SafeArea(
-      child: RefreshIndicator(
-        onRefresh: fetchRides,
-        child: SingleChildScrollView(
-          physics: const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-          padding: const EdgeInsets.all(24),
-          child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              "Hello, ${_userName.split(' ')[0]}! 👋",
-              style: TextStyle(
-                fontSize: 26, 
-                fontWeight: FontWeight.bold,
-                color: Theme.of(context).textTheme.bodyLarge?.color,
+  @override
+  void initState() {
+    super.initState();
+    if (widget.on) _show.forward();
+  }
+
+  @override
+  void didUpdateWidget(_TabPage old) {
+    super.didUpdateWidget(old);
+    if (widget.on && !old.on) _show.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _ease.dispose();
+    _show.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Offstage(
+    offstage: !widget.on,
+    child: TickerMode(
+      enabled: widget.on,
+      child: ExcludeFocus(
+        excluding: !widget.on,
+        child: FadeTransition(
+          opacity: _ease,
+          child: widget.solid ? ColoredBox(color: context.c.bg, child: widget.child) : widget.child,
+        ),
+      ),
+    ),
+  );
+}
+
+class Tabs extends StatelessWidget {
+  const Tabs({super.key, required this.at, required this.waiting, required this.onTap});
+  final int at, waiting;
+  final ValueChanged<int> onTap;
+
+  static double heightFor(EdgeInsets safe) => 63 + (safe.bottom > 0 ? safe.bottom - 4 : 10);
+
+  static const _items = [(Ic.home, 'Home'), (Ic.car, 'Rides'), (Ic.receipt, 'History'), (Ic.user, 'Account')];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Container(
+      height: heightFor(MediaQuery.viewPaddingOf(context)),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+      alignment: Alignment.topCenter,
+      decoration: BoxDecoration(
+        color: c.bg,
+        border: Border(top: BorderSide(color: c.line)),
+      ),
+      child: Row(
+        children: [
+          for (final (i, (icon, name)) in _items.indexed)
+            Expanded(
+              child: Pressable(
+                onTap: () => onTap(i),
+                selected: i == at,
+                scale: .92,
+                label: i == 1 && waiting > 0 ? '$name, $waiting waiting' : name,
+                child: SizedBox(
+                  height: 56,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          TweenAnimationBuilder<Color?>(
+                            tween: ColorTween(end: i == at ? c.ink : c.sub),
+                            duration: Motion.fast,
+                            builder: (_, tint, _) => RIcon(icon, size: 23, color: tint, weight: i == at ? 2.2 : 1.8),
+                          ),
+                          if (i == 1)
+                            Positioned(
+                              top: -5,
+                              right: -12,
+                              child: AnimatedScale(
+                                scale: waiting > 0 ? 1 : 0,
+                                duration: Motion.fast,
+                                curve: Motion.out,
+                                child: CountDot(waiting < 1 ? 1 : waiting),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        name,
+                        textScaler: TextScaler.noScaling,
+                        style: T.of(13, i == at ? 700 : 600, color: i == at ? c.ink : c.sub, height: 1.1),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-            const SizedBox(height: 25),
-            ActionCard(
-              title: "Offer a Ride",
-              subtitle: "Share your journey",
-              isPrimary: true,
-              onTap: () =>
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          OfferRideScreen(userName: _userName, userEmail: widget.userEmail),
-                    ),
-                  ).then((result) {
-                    if (result == 'ride_posted') _triggerVictoryLap();
-                    fetchRides();
-                  }),
-            ),
-            const SizedBox(height: 16),
-            ActionCard(
-              title: "Find a Ride",
-              subtitle: "Get where you need to go",
-              isPrimary: false,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => FindRideScreen(userName: _userName, userEmail: widget.userEmail),
-                ),
-              ).then((_) => fetchRides()),
-            ),
-            const SizedBox(height: 30),
-            EarningsDisplay(
-              totalEarnings: totalEarnings,
-              totalSpending: totalSpending,
-            ),
-            const SizedBox(height: 16),
-            const SafetyBanner(),
-          ],
-        ),
-      ),
+        ],
       ),
     );
   }
-
 }

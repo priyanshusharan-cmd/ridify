@@ -1,810 +1,216 @@
-import 'package:image_picker/image_picker.dart';
-import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'admin_panel_screen.dart';
-import 'package:provider/provider.dart';
-import 'login_screen.dart';
-import 'home_screen.dart';
 import 'dart:convert';
-import '../core/utils.dart';
-import '../services/auth_service.dart';
-import '../utils/snackbar_util.dart';
-
-import '../core/socket_service.dart';
-import '../core/theme_provider.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../core/constants.dart';
 import '../core/feature_flags.dart';
+import '../core/socket_service.dart';
+import '../services/auth_service.dart';
+import '../ui/controls.dart';
+import '../ui/icons.dart';
+import '../ui/motion.dart';
+import '../ui/pieces.dart';
+import '../ui/press.dart';
+import '../ui/refresh.dart';
+import '../ui/toast.dart';
+import '../ui/tokens.dart';
+import 'admin_panel_screen.dart';
+import 'root_screen.dart';
 
+/// Who you are, getting verified, and leaving.
 class ProfileScreen extends StatefulWidget {
-  final String userName;
-  final String userAge;
-  final String userEmail;
-  final bool isAdmin;
-  final String verificationStatus;
-  final void Function(String)? onVerificationStatusChanged;
-  final VoidCallback? onProfileChanged;
-
   const ProfileScreen({
     super.key,
-    this.userName = "Unknown",
-    this.userAge = "18",
-    this.userEmail = "email@example.com",
+    this.userName = 'Unknown',
+    this.userAge = '18',
+    this.userEmail = '',
     this.isAdmin = false,
     this.verificationStatus = 'none',
     this.onVerificationStatusChanged,
     this.onProfileChanged,
   });
+  final String userName, userAge, userEmail, verificationStatus;
+  final bool isAdmin;
+  final void Function(String)? onVerificationStatusChanged;
+  final VoidCallback? onProfileChanged;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  late String fullName;
-  late String age;
-  late String email;
-  String _verificationStatus = 'none';
-  bool _isUploading = false;
+  late String _name = widget.userName, _age = widget.userAge, _status = widget.verificationStatus;
+  bool _leaving = false;
 
   @override
   void initState() {
     super.initState();
-    fullName = widget.userName;
-    age = widget.userAge;
-    email = widget.userEmail;
-    _verificationStatus = widget.verificationStatus;
-    _fetchVerificationStatus();
+    _load();
   }
 
   @override
-  void didUpdateWidget(covariant ProfileScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.userName != oldWidget.userName ||
-        widget.userAge != oldWidget.userAge ||
-        widget.verificationStatus != oldWidget.verificationStatus) {
-      setState(() {
-        fullName = widget.userName;
-        age = widget.userAge;
-        _verificationStatus = widget.verificationStatus;
-      });
-    }
+  void didUpdateWidget(ProfileScreen old) {
+    super.didUpdateWidget(old);
+    if (widget.userName != old.userName) _name = widget.userName;
+    if (widget.userAge != old.userAge) _age = widget.userAge;
+    if (widget.verificationStatus != old.verificationStatus) _status = widget.verificationStatus;
   }
 
-  Future<void> _fetchVerificationStatus() async {
+  void _setStatus(String status) {
+    if (!mounted) return;
+    setState(() => _status = status);
+    widget.onVerificationStatusChanged?.call(status);
+  }
+
+  Future<void> _load() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final cached = prefs.getString('verification_status');
-      if (cached != null && cached != 'none' && mounted) {
-        setState(() => _verificationStatus = cached);
-        widget.onVerificationStatusChanged?.call(cached);
-      }
-      final data = await AuthService.getProfile(email);
-      if (mounted) {
-        setState(() {
-          _verificationStatus = data['verificationStatus'] ?? 'none';
-          fullName = data['name'] ?? fullName;
-          age = data['age'] ?? age;
-        });
-        await prefs.setString('verification_status', _verificationStatus);
-        await prefs.setString('user_name', fullName);
-        await prefs.setString('user_age', age);
-        widget.onVerificationStatusChanged?.call(_verificationStatus);
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _startVerification(ImageSource source) async {
-    final previousStatus = _verificationStatus;
-    try {
-      final XFile? photo = await ImagePicker().pickImage(
-        source: source,
-        imageQuality: 70,
-        maxWidth: 1200,
-      );
-      if (photo == null || !mounted) return;
-      setState(() => _isUploading = true);
-
-      // 1. Read image bytes and convert to base64
-      final bytes = await photo.readAsBytes();
-      final base64Data = base64Encode(bytes);
-      final filename = email;
-
-      // 2. Upload ID by sending base64 to backend
-      await AuthService.uploadIdForVerification(email, base64Data, filename);
-
-      // Save to SharedPreferences only after successful upload
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('verification_status', 'pending');
-
-      if (mounted) {
-        setState(() => _verificationStatus = 'pending');
-        widget.onVerificationStatusChanged?.call('pending');
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _verificationStatus = previousStatus);
-        // The upload may have arrived even if the answer didn't
-        _fetchVerificationStatus();
-        ScaffoldMessenger.of(context)
-          ..clearSnackBars()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(e.toString().replaceAll('Exception: ', '')),
-              backgroundColor: Colors.red,
-            ),
-          );
-      }
-    } finally {
-      if (mounted) setState(() => _isUploading = false);
-    }
-  }
-
-  void _showVerificationDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text("Verify Account"),
-        content: const Text(
-          "Please upload a clear image of a valid government ID.",
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              "Cancel",
-              style: TextStyle(
-                color: Theme.of(context).textTheme.bodyLarge?.color,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Theme.of(context).brightness == Brightness.dark
-                  ? const Color(0xFF2C2C2C)
-                  : Colors.black,
-            ),
-            onPressed: () {
-              Navigator.pop(context);
-              _startVerification(ImageSource.gallery);
-            },
-            child: const Text("OK", style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ── LOGOUT ────────────────────────────────────────────────────────────────
-  Future<void> _logout() async {
-    // Clear JWT tokens from secure storage
-    await AuthService.logout(); // calls TokenService.clearTokens()
-
-    await AuthService.clearSavedProfile();
-
-    // Dispose socket connection
-    SocketService().dispose();
-
-    HomeScreen.resetStartupAnimation();
-
-    if (mounted) {
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (_) => const LoginScreen()),
-        (route) => false,
-      );
-    }
-  }
-
-  // ── DELETE OWN ACCOUNT ────────────────────────────────────────────────────
-  Future<void> _deleteAccount() async {
-    try {
-      await AuthService.deleteAccount(email);
-
-      await AuthService.clearSavedProfile();
-
-      SocketService().dispose();
-      HomeScreen.resetStartupAnimation();
-
+      final data = await AuthService.getProfile(widget.userEmail);
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (_) => const LoginScreen()),
-        (route) => false,
-      );
-      messenger
-        ..clearSnackBars()
-        ..showSnackBar(
-          const SnackBar(
-            content: Text("Account successfully deleted"),
-            backgroundColor: Colors.red,
-          ),
-        );
+      setState(() {
+        _name = data['name'] ?? _name;
+        _age = data['age'] ?? _age;
+      });
+      _setStatus(data['verificationStatus'] ?? 'none');
+      final p = await SharedPreferences.getInstance();
+      await p.setString('verification_status', _status);
+      await p.setString('user_name', _name);
+      await p.setString('user_age', _age);
     } catch (e) {
-      debugPrint(e.toString());
-      if (mounted) SnackbarUtil.show(context, e.toString(), backgroundColor: Colors.red);
+      debugPrint('Profile did not load: $e');
     }
   }
 
-  void _showDeleteConfirmationDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text(
-          "Delete Account",
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        content: const Text(
-          "Are you sure you want to delete your account? It deletes all your data and history with us.",
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              "Cancel",
-              style: TextStyle(
-                color: Theme.of(context).textTheme.bodyLarge?.color,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () {
-              Navigator.pop(context);
-              _deleteAccount();
-            },
-            child: const Text("Delete", style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
+  Future<void> _verify() async {
+    final sent = await showSheet<bool>(context, builder: (_) => _VerifySheet(email: widget.userEmail));
+    if (sent == true) {
+      _setStatus('pending');
+      if (mounted) Toast.good(context, 'Sent. You’ll get your tick once it’s approved');
+    } else if (sent == false) {
+      _load(); // it may have arrived even if the answer didn't
+    }
   }
 
-  void _showEditDialog(
-    String title,
-    String currentValue,
-    Function(String) onSave,
-  ) {
-    TextEditingController controller = TextEditingController(
-      text: currentValue,
-    );
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text("Edit $title"),
-        content: TextField(
-          controller: controller,
-          decoration: InputDecoration(hintText: "Enter $title"),
-          keyboardType: title == "Age"
-              ? TextInputType.number
-              : TextInputType.text,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text("Cancel"),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Theme.of(context).brightness == Brightness.dark
-                  ? const Color(0xFF2C2C2C)
-                  : Colors.black,
-            ),
-            onPressed: () async {
-              final val = controller.text.trim();
-              Navigator.pop(dialogContext);
-              try {
-                final updated = await AuthService.updateProfile(
-                  email,
-                  name: title == 'Name' ? val : null,
-                  age: title == 'Age' ? val : null,
-                );
-                onSave((title == 'Name' ? updated['name'] : updated['age']) ?? val);
-                // Persist the updated name to SharedPreferences
-                final prefs = await SharedPreferences.getInstance();
-                if (title == 'Name') {
-                  await prefs.setString('user_name', updated['name'] ?? val);
-                }
-                if (title == 'Age') {
-                  await prefs.setString('user_age', updated['age'] ?? val);
-                }
-                widget.onProfileChanged?.call();
-              } catch (e) {
-                if (!mounted) return;
-                ScaffoldMessenger.of(context)
-                  ..clearSnackBars()
-                  ..showSnackBar(
-                    SnackBar(
-                      content: Text(e.toString().replaceAll('Exception: ', '')),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-              }
-            },
-            child: const Text("Save", style: TextStyle(color: Colors.white)),
-          ),
-        ],
+  Future<void> _edit({required bool name}) async {
+    final value = await showSheet<String>(
+      context,
+      builder: (_) => _EditSheet(
+        title: name ? 'Your name' : 'Your age',
+        label: name ? 'Name' : 'Age',
+        icon: name ? Ic.user : Ic.cake,
+        value: name ? _name : _age,
+        number: !name,
+        save: (v) async {
+          final u = await AuthService.updateProfile(widget.userEmail, name: name ? v : null, age: name ? null : v);
+          return (name ? u['name'] : u['age'])?.toString() ?? v;
+        },
       ),
     );
+    if (value == null || !mounted) return;
+    setState(() => name ? _name = value : _age = value);
+    final p = await SharedPreferences.getInstance();
+    await p.setString(name ? 'user_name' : 'user_age', value);
+    widget.onProfileChanged?.call();
   }
 
-  void _showChangePasswordDialog() {
-    TextEditingController currentController = TextEditingController();
-    TextEditingController newController = TextEditingController();
-    bool isSaving = false;
-    bool obscureCurrent = true;
-    bool obscureNew = true;
+  Future<void> _password() async {
+    final done = await showSheet<bool>(context, builder: (_) => const _PasswordSheet());
+    if (done == true && mounted) Toast.good(context, 'Password changed');
+  }
 
-    showDialog(
-      context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setState) {
-            return AlertDialog(
-              title: const Text("Change Password"),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: currentController,
-                    obscureText: obscureCurrent,
-                    decoration: InputDecoration(
-                      hintText: "Current Password",
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          obscureCurrent
-                              ? Icons.visibility_off
-                              : Icons.visibility,
-                          color: Colors.grey,
-                        ),
-                        onPressed: () {
-                          setState(() {
-                            obscureCurrent = !obscureCurrent;
-                          });
-                        },
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 15),
-                  TextField(
-                    controller: newController,
-                    obscureText: obscureNew,
-                    decoration: InputDecoration(
-                      hintText: "New Password (min 8 chars)",
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          obscureNew ? Icons.visibility_off : Icons.visibility,
-                          color: Colors.grey,
-                        ),
-                        onPressed: () {
-                          setState(() {
-                            obscureNew = !obscureNew;
-                          });
-                        },
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text("Cancel"),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor:
-                        Theme.of(context).brightness == Brightness.dark
-                        ? const Color(0xFF2C2C2C)
-                        : Colors.black,
-                  ),
-                  onPressed: isSaving
-                      ? null
-                      : () async {
-                          if (currentController.text.trim().isEmpty ||
-                              newController.text.trim().isEmpty) {
-                            ScaffoldMessenger.of(context)
-                              ..clearSnackBars()
-                              ..showSnackBar(
-                                const SnackBar(
-                                  content: Text("Both fields are required."),
-                                  backgroundColor: Colors.red,
-                                ),
-                              );
-                            return;
-                          }
-                          if (newController.text.trim().length < 8) {
-                            ScaffoldMessenger.of(context)
-                              ..clearSnackBars()
-                              ..showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    "New password must be at least 8 characters.",
-                                  ),
-                                  backgroundColor: Colors.red,
-                                ),
-                              );
-                            return;
-                          }
-                          setState(() => isSaving = true);
-                          try {
-                            await AuthService.changePassword(
-                              currentController.text.trim(),
-                              newController.text.trim(),
-                            );
-                            if (!context.mounted) return;
-                            Navigator.pop(context);
-                            ScaffoldMessenger.of(context)
-                              ..clearSnackBars()
-                              ..showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    "Password changed successfully.",
-                                  ),
-                                  backgroundColor: Colors.green,
-                                ),
-                              );
-                          } catch (e) {
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context)
-                              ..clearSnackBars()
-                              ..showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    e.toString().replaceAll('Exception: ', ''),
-                                  ),
-                                  backgroundColor: Colors.red,
-                                ),
-                              );
-                          } finally {
-                            if (context.mounted) {
-                              setState(() => isSaving = false);
-                            }
-                          }
-                        },
-                  child: isSaving
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : const Text(
-                          "Save",
-                          style: TextStyle(color: Colors.white),
-                        ),
-                ),
-              ],
-            );
-          },
-        );
-      },
+  Future<void> _logOut() async {
+    if (!await confirm(context, title: 'Log out?', text: 'You can log back in any time.', yes: 'Log out') || !mounted) {
+      return;
+    }
+    setState(() => _leaving = true);
+    await AuthService.logout();
+    await AuthService.clearSavedProfile();
+    SocketService().dispose();
+    RootScreen.signedOut();
+  }
+
+  Future<void> _delete() async {
+    final yes = await confirm(
+      context,
+      title: 'Delete your account?',
+      text: 'Your profile and all your ride history are deleted for good. This can’t be undone.',
+      yes: 'Delete account',
+      no: 'Keep my account',
+      danger: true,
     );
+    if (!yes || !mounted) return;
+    setState(() => _leaving = true);
+    try {
+      await AuthService.deleteAccount(widget.userEmail);
+      await AuthService.clearSavedProfile();
+      SocketService().dispose();
+      RootScreen.signedOut();
+      if (mounted) Toast.say(context, 'Your account is deleted');
+    } catch (e) {
+      debugPrint('Delete account: $e');
+      if (!mounted) return;
+      setState(() => _leaving = false);
+      Toast.bad(context, e.toString());
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool isAdmin = widget.isAdmin;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _fetchVerificationStatus,
-          child: SingleChildScrollView(
-            physics: const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-            child: Column(
+    final c = context.c, top = MediaQuery.paddingOf(context).top;
+    return RefreshPage(
+      onRefresh: _load,
+      what: 'changes',
+      top: top,
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(20, top + 24, 20, 20),
+          sliver: SliverToBoxAdapter(
+            child: Row(
               children: [
-                // ── HEADER ──────────────────────
-                Padding(
-                  padding: const EdgeInsets.only(
-                    left: 24,
-                    right: 24,
-                    top: 24,
-                    bottom: 8,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        "My Profile",
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.bold,
-                          color: Theme.of(context).textTheme.bodyLarge?.color,
-                        ),
-                      ),
-                      PopupMenuButton<ThemeMode>(
-                        icon: Icon(
-                          Icons.dark_mode_outlined,
-                          color: Theme.of(context).iconTheme.color,
-                        ),
-                        onSelected: (ThemeMode mode) {
-                          Provider.of<ThemeProvider>(
-                            context,
-                            listen: false,
-                          ).setThemeMode(mode);
-                        },
-                        itemBuilder: (BuildContext context) =>
-                            <PopupMenuEntry<ThemeMode>>[
-                              const PopupMenuItem<ThemeMode>(
-                                value: ThemeMode.light,
-                                child: Text('Light Mode'),
-                              ),
-                              const PopupMenuItem<ThemeMode>(
-                                value: ThemeMode.dark,
-                                child: Text('Dark Mode'),
-                              ),
-                              const PopupMenuItem<ThemeMode>(
-                                value: ThemeMode.system,
-                                child: Text('Use Device Settings'),
-                              ),
-                            ],
-                      ),
-                    ],
-                  ),
-                ),
-
-                // ── CONTENT ──────────────────────────────────
-                Padding(
-                  padding: const EdgeInsets.only(
-                    left: 24,
-                    right: 24,
-                    top: 12,
-                    bottom: 24,
-                  ),
+                Avatar(_name, size: 76),
+                const SizedBox(width: 16),
+                Expanded(
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Stack(
-                        children: [
-                          CircleAvatar(
-                            radius: 45,
-                            backgroundColor: isDark
-                                ? Colors.white
-                                : Colors.black,
-                            child: Text(
-                              initialsOf(fullName),
-                              style: TextStyle(
-                                color: isDark ? Colors.black : Colors.white,
-                                fontSize: 28,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          if (_verificationStatus == 'verified')
-                            const Positioned(
-                              bottom: 0,
-                              right: 0,
-                              child: Icon(
-                                Icons.verified,
-                                color: Colors.green,
-                                size: 20,
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 15),
-                      Text(
-                        fullName,
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: Theme.of(context).textTheme.bodyLarge?.color,
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          _name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: T.heading.copyWith(color: c.ink),
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      SizedBox(
-                        height: 24,
-                        child: Center(
-                          child: _verificationStatus == 'none'
-                              ? (!FeatureFlags.showVerifyAccountButton
-                                    ? const SizedBox.shrink()
-                                    : _isUploading
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : Material(
-                                        color: Colors.transparent,
-                                        child: InkWell(
-                                          borderRadius: BorderRadius.circular(
-                                            4,
-                                          ),
-                                          onTap: _showVerificationDialog,
-                                          child: const Padding(
-                                            padding: EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 2,
-                                            ),
-                                            child: Text(
-                                              "Verify your account",
-                                              style: TextStyle(
-                                                color: Colors.grey,
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ))
-                              : _verificationStatus == 'pending'
-                              ? const Text(
-                                  "Waiting for approval",
-                                  style: TextStyle(
-                                    color: Colors.grey,
-                                    fontSize: 13,
-                                  ),
-                                )
-                              : _verificationStatus == 'verified'
-                              ? const Text(
-                                  "Verified",
-                                  style: TextStyle(
-                                    color: Colors.green,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                )
-                              : const SizedBox.shrink(),
-                        ),
-                      ),
-                      const SizedBox(height: 40),
-
-                      _editableTile(
-                        Icons.person_outline,
-                        "Name",
-                        fullName,
-                        (val) => setState(() => fullName = val),
-                      ),
-                      _editableTile(
-                        Icons.cake_outlined,
-                        "Age",
-                        age,
-                        (val) => setState(() => age = val),
-                      ),
-                      _editableTile(
-                        Icons.email_outlined,
-                        "Email",
-                        email,
-                        (val) => setState(() => email = val),
-                      ),
-                      _passwordTile(),
-
-                      const SizedBox(height: 40),
-
-                      // ── LOGOUT ──────────────────────────────────────────────
-                      SizedBox(
-                        width: double.infinity,
-                        height: 55,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: Colors.red),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(15),
-                            ),
+                      const SizedBox(height: 7),
+                      Swap(
+                        alignment: Alignment.centerLeft,
+                        child: switch (_status) {
+                          'verified' => Row(
+                            key: const ValueKey('yes'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Tick(size: 18),
+                              const SizedBox(width: 7),
+                              Text('Verified', style: T.of(16, 700, color: c.go)),
+                            ],
                           ),
-                          onPressed: _logout,
-                          icon: const Icon(Icons.logout, color: Colors.red),
-                          label: const Text(
-                            "Logout",
-                            style: TextStyle(
-                              color: Colors.red,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
+                          'pending' => const Pill('Waiting for approval', key: ValueKey('wait'), icon: Ic.clock),
+                          _ =>
+                            FeatureFlags.showVerifyAccountButton
+                                ? RButton(
+                                    'Get verified',
+                                    key: const ValueKey('no'),
+                                    look: Look.quiet,
+                                    height: 44,
+                                    fontSize: 15,
+                                    expand: false,
+                                    onTap: _verify,
+                                  )
+                                : const SizedBox.shrink(),
+                        },
                       ),
-                      const SizedBox(height: 15),
-
-                      // ── DELETE OWN ACCOUNT ────────────────────────────────
-                      SizedBox(
-                        width: double.infinity,
-                        height: 55,
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.red,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(15),
-                            ),
-                          ),
-                          onPressed: _showDeleteConfirmationDialog,
-                          icon: const Icon(
-                            Icons.delete_forever,
-                            color: Colors.white,
-                          ),
-                          label: const Text(
-                            "Delete Account",
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-
-                      // ── ADMIN-ONLY SECTION ─────────────────────────────────
-                      if (isAdmin) ...[
-                        const SizedBox(height: 15),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 55,
-                          child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor:
-                                  Theme.of(context).brightness ==
-                                      Brightness.dark
-                                  ? const Color(0xFF2C2C2C)
-                                  : Colors.black,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(15),
-                              ),
-                            ),
-                            onPressed: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const AdminPanelScreen(),
-                                ),
-                              );
-                            },
-                            icon: const Icon(
-                              Icons.admin_panel_settings,
-                              color: Colors.amber,
-                            ),
-                            label: const Text(
-                              "Admin Panel",
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (FeatureFlags.showCreditsFooter) ...[
-                      const SizedBox(height: 40),
-                      const Text(
-                        "Crafted with ❤️ by Priyanshu Sharan",
-                        style: TextStyle(
-                          color: Colors.grey,
-                          fontSize: 14,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Text(
-                            "</> ",
-                            style: TextStyle(
-                              color: Colors.grey,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          InkWell(
-                            onTap: () async {
-                              final uri = Uri.parse('https://github.com/priyanshusharan-cmd/ridify');
-                              if (await canLaunchUrl(uri)) {
-                                await launchUrl(uri);
-                              }
-                            },
-                            child: const Text(
-                              "GitHub",
-                              style: TextStyle(
-                                color: Colors.blue,
-                                decoration: TextDecoration.underline,
-                                decorationColor: Colors.blue,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      ],
-                      const SizedBox(height: 20),
                     ],
                   ),
                 ),
@@ -812,95 +218,378 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _editableTile(
-    IconData icon,
-    String title,
-    String value,
-    Function(String) onSave,
-  ) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        children: [
-          Icon(icon, color: isDark ? Colors.white70 : Colors.black54, size: 22),
-          const SizedBox(width: 15),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    color: isDark ? Colors.white54 : Colors.grey,
-                    fontSize: 12,
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(kGutter, 0, kGutter, 20),
+          sliver: SliverList.list(
+            children: [
+              RList(
+                children: [
+                  _Field(Ic.user, 'Name', _name, onTap: () => _edit(name: true)),
+                  _Field(Ic.cake, 'Age', _age.isEmpty ? 'Not set' : _age, onTap: () => _edit(name: false)),
+                  _Field(Ic.mail, 'Email', widget.userEmail),
+                  _Field(Ic.lock, 'Password', 'Change your password', onTap: _password),
+                ],
+              ),
+              const SizedBox(height: 12),
+              RList(
+                children: [
+                  if (widget.isAdmin)
+                    _Action(
+                      Ic.shield,
+                      'Admin',
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminPanelScreen())),
+                    ),
+                  _Action(Ic.logout, 'Log out', busy: _leaving, onTap: _logOut),
+                  _Action(Ic.trash, 'Delete account', danger: true, onTap: _delete),
+                ],
+              ),
+              if (FeatureFlags.showCreditsFooter)
+                Pressable(
+                  onTap: () => launchUrl(Uri.parse('https://github.com/priyanshusharan-cmd/ridify')),
+                  child: SizedBox(
+                    height: 56,
+                    child: Center(
+                      child: Text('Made by Priyanshu Sharan', style: T.note.copyWith(color: c.sub)),
+                    ),
                   ),
                 ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Field extends StatelessWidget {
+  const _Field(this.icon, this.label, this.value, {this.onTap});
+  final Ic icon;
+  final String label, value;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final row = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 70),
+      child: Row(
+        children: [
+          RIcon(icon, size: 22, color: c.sub),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: T.small.copyWith(color: c.sub)),
                 Text(
                   value,
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                    color: Theme.of(context).textTheme.bodyLarge?.color,
-                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: T.of(17, 650, color: c.ink, height: 1.3),
                 ),
               ],
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.edit_outlined, size: 20, color: Colors.grey),
-            onPressed: () => _showEditDialog(title, value, onSave),
-          ),
+          if (onTap != null) RIcon(Ic.edit, size: 19, color: c.sub),
         ],
       ),
     );
+    return onTap == null ? MergeSemantics(child: row) : Pressable(onTap: onTap, scale: .99, child: row);
+  }
+}
+
+class _Action extends StatelessWidget {
+  const _Action(this.icon, this.text, {required this.onTap, this.danger = false, this.busy = false});
+  final Ic icon;
+  final String text;
+  final VoidCallback onTap;
+  final bool danger, busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c, ink = danger ? c.bad : c.ink;
+    return Pressable(
+      onTap: busy ? null : onTap,
+      scale: .99,
+      child: SizedBox(
+        height: 62,
+        child: Row(
+          children: [
+            RIcon(icon, size: 22, color: ink),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(text, style: T.of(17, 650, color: ink)),
+            ),
+            if (busy) const Dots(size: 6) else if (!danger) RIcon(Ic.fwd, size: 18, color: c.sub),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Changes one thing. Stays open and says why if it can't be saved.
+class _EditSheet extends StatefulWidget {
+  const _EditSheet({
+    required this.title,
+    required this.label,
+    required this.icon,
+    required this.value,
+    required this.number,
+    required this.save,
+  });
+  final String title, label, value;
+  final Ic icon;
+  final bool number;
+  final Future<String> Function(String) save;
+
+  @override
+  State<_EditSheet> createState() => _EditSheetState();
+}
+
+class _EditSheetState extends State<_EditSheet> {
+  late final _text = TextEditingController(text: widget.value);
+  final _focus = FocusNode();
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _focus.requestFocus() : null);
   }
 
-  Widget _passwordTile() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        children: [
-          Icon(
-            Icons.lock_outline,
-            color: isDark ? Colors.white70 : Colors.black54,
-            size: 22,
-          ),
-          const SizedBox(width: 15),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "Password",
-                  style: TextStyle(
-                    color: isDark ? Colors.white54 : Colors.grey,
-                    fontSize: 12,
-                  ),
-                ),
-                Text(
-                  "••••••••",
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                    letterSpacing: 2,
-                    color: Theme.of(context).textTheme.bodyLarge?.color,
-                  ),
-                ),
-              ],
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final v = _text.text.trim();
+    if (v.isEmpty) return Toast.bad(context, 'This can’t be empty.');
+    if (v == widget.value) return Navigator.pop(context);
+    setState(() => _busy = true);
+    try {
+      final saved = await widget.save(v);
+      if (mounted) Navigator.pop(context, saved);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      Toast.bad(context, e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(widget.title, style: T.heading.copyWith(color: context.c.ink)),
+      const SizedBox(height: 18),
+      RField(
+        label: widget.label,
+        icon: widget.icon,
+        controller: _text,
+        focus: _focus,
+        maxLength: widget.number ? 3 : kMaxFieldLength,
+        keyboard: widget.number ? TextInputType.number : TextInputType.name,
+        capitals: widget.number ? TextCapitalization.none : TextCapitalization.words,
+        formatters: widget.number ? [FilteringTextInputFormatter.digitsOnly] : null,
+        action: TextInputAction.done,
+        onSubmitted: (_) => _save(),
+      ),
+      const SizedBox(height: 16),
+      RButton('Save', busy: _busy, onTap: _save),
+    ],
+  );
+}
+
+class _PasswordSheet extends StatefulWidget {
+  const _PasswordSheet();
+  @override
+  State<_PasswordSheet> createState() => _PasswordSheetState();
+}
+
+class _PasswordSheetState extends State<_PasswordSheet> {
+  final _old = TextEditingController(), _new = TextEditingController(), _newAt = FocusNode();
+  bool _busy = false, _hide = true;
+
+  @override
+  void dispose() {
+    _old.dispose();
+    _new.dispose();
+    _newAt.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final a = _old.text.trim(), b = _new.text.trim();
+    if (a.isEmpty) return Toast.bad(context, 'Type your current password.');
+    if (b.length < 8) return Toast.bad(context, 'Use a new password of at least 8 characters.');
+    setState(() => _busy = true);
+    try {
+      await AuthService.changePassword(a, b);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      Toast.bad(context, e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AutofillGroup(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Change password', style: T.heading.copyWith(color: context.c.ink)),
+        const SizedBox(height: 18),
+        RField(
+          label: 'Current password',
+          icon: Ic.lock,
+          controller: _old,
+          hidden: _hide,
+          maxLength: kMaxFieldLength,
+          autofill: const [AutofillHints.password],
+          next: _newAt,
+        ),
+        const SizedBox(height: 10),
+        RField(
+          label: 'New password',
+          icon: Ic.key,
+          controller: _new,
+          focus: _newAt,
+          hidden: _hide,
+          hint: 'At least 8 characters',
+          maxLength: kMaxFieldLength,
+          autofill: const [AutofillHints.newPassword],
+          action: TextInputAction.done,
+          onSubmitted: (_) => _save(),
+          trailing: Pressable(
+            label: _hide ? 'Show passwords' : 'Hide passwords',
+            onTap: () => setState(() => _hide = !_hide),
+            child: SizedBox.square(
+              dimension: 44,
+              child: Center(child: RIcon(_hide ? Ic.eye : Ic.eyeoff, size: 21, color: context.c.sub)),
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.edit_outlined, size: 20, color: Colors.grey),
-            onPressed: _showChangePasswordDialog,
+        ),
+        const SizedBox(height: 16),
+        RButton('Change password', busy: _busy, onTap: _save),
+      ],
+    ),
+  );
+}
+
+/// Choose a photo of an ID, look at it, then send it. Gives back true when it
+/// arrived and false when it isn't sure.
+class _VerifySheet extends StatefulWidget {
+  const _VerifySheet({required this.email});
+  final String email;
+  @override
+  State<_VerifySheet> createState() => _VerifySheetState();
+}
+
+class _VerifySheetState extends State<_VerifySheet> {
+  Uint8List? _photo;
+  bool _busy = false;
+
+  Future<void> _choose() async {
+    try {
+      final f = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 70, maxWidth: 1200);
+      if (f == null) return;
+      final bytes = await f.readAsBytes();
+      if (mounted) setState(() => _photo = bytes);
+    } catch (e) {
+      debugPrint('Photo: $e');
+      if (mounted) Toast.bad(context, 'Couldn’t open that photo. Try another one.');
+    }
+  }
+
+  Future<void> _send() async {
+    if (_photo == null) return _choose();
+    setState(() => _busy = true);
+    try {
+      await AuthService.uploadIdForVerification(widget.email, base64Encode(_photo!), widget.email);
+      final p = await SharedPreferences.getInstance();
+      await p.setString('verification_status', 'pending');
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      debugPrint('Verify: $e');
+      if (!mounted) return;
+      Toast.bad(context, e.toString());
+      Navigator.pop(context, false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Get verified', style: T.heading.copyWith(color: c.ink)),
+        const SizedBox(height: 7),
+        Text(
+          'Send a clear photo of a valid government ID. Once an admin approves it, people see a green tick next to your name.',
+          style: T.of(16, 450, color: c.sub, height: 1.4),
+        ),
+        const SizedBox(height: 18),
+        Pressable(
+          onTap: _busy ? null : _choose,
+          radius: Corner.card,
+          scale: .985,
+          label: _photo == null ? 'Choose a photo' : 'Choose another photo',
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(Corner.card),
+            child: Container(
+              height: 176,
+              color: c.soft,
+              foregroundDecoration: _photo == null
+                  ? BoxDecoration(
+                      borderRadius: BorderRadius.circular(Corner.card),
+                      border: Border.all(color: c.lineStrong, width: 1.5),
+                    )
+                  : null,
+              child: Swap(
+                child: _photo == null
+                    ? Column(
+                        key: const ValueKey('none'),
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          RIcon(Ic.image, size: 30, color: c.ink),
+                          const SizedBox(height: 12),
+                          Text('Choose a photo', style: T.strong.copyWith(color: c.ink)),
+                          Text('From your gallery', style: T.note.copyWith(color: c.sub)),
+                        ],
+                      )
+                    : Image.memory(
+                        _photo!,
+                        key: ValueKey(_photo.hashCode),
+                        width: double.infinity,
+                        height: 176,
+                        fit: BoxFit.cover,
+                      ),
+              ),
+            ),
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            RIcon(Ic.check, size: 17, color: c.go, weight: 2.5),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text('All four corners visible, text easy to read', style: T.of(15, 600, color: c.ink)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        RButton(_photo == null ? 'Choose a photo' : 'Send for approval', busy: _busy, onTap: _send),
+        const SizedBox(height: 10),
+        RButton('Not now', look: Look.outline, onTap: _busy ? null : () => Navigator.pop(context)),
+      ],
     );
   }
 }

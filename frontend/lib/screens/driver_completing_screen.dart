@@ -1,249 +1,114 @@
-import 'package:flutter/material.dart';
 import 'dart:convert';
-import '../services/ride_service.dart';
+import 'package:flutter/material.dart';
+import '../core/ride_view.dart';
 import '../services/api_client.dart';
-import '../core/utils.dart';
-import '../widgets/completion/success_icon.dart';
-import '../widgets/completion/trip_summary_card.dart';
-import '../widgets/completion/performance_card.dart';
-import '../widgets/completion/earnings_breakdown_card.dart';
+import '../services/ride_service.dart';
+import '../ui/controls.dart';
+import '../ui/pieces.dart';
+import '../ui/tokens.dart';
+import 'done_page.dart';
+import 'live_panels.dart' show RideFailed, RideLoading;
 
+/// The driver's ride is over: what it earned.
 class DriverCompletingScreen extends StatefulWidget {
+  const DriverCompletingScreen({super.key, required this.rideId, this.initialRideData});
   final String rideId;
   final Map<String, dynamic>? initialRideData;
-
-  const DriverCompletingScreen({
-    super.key,
-    required this.rideId,
-    this.initialRideData,
-  });
 
   @override
   State<DriverCompletingScreen> createState() => _DriverCompletingScreenState();
 }
 
 class _DriverCompletingScreenState extends State<DriverCompletingScreen> {
-  Map<String, dynamic>? rideData;
-  bool isLoading = true;
-
-  int totalRidesCompleted = 0;
-  int totalDistanceDriven = 0;
-  int totalOnlineTimeMins = 0;
-  double driverRating = 4.8; // mock rating for now
+  late RideView? _ride = widget.initialRideData == null ? null : RideView(widget.initialRideData!);
+  bool _failed = false;
+  Map<String, dynamic>? _stats;
 
   @override
   void initState() {
     super.initState();
-    if (widget.initialRideData != null) {
-      rideData = widget.initialRideData;
-      isLoading = false;
-      _fetchPerformanceStats();
-    } else {
-      _fetchRideData();
+    if (_ride == null) _load();
+    _loadStats();
+  }
+
+  Future<void> _load() async {
+    setState(() => _failed = false);
+    try {
+      final r = RideView(await RideService.getRideById(widget.rideId));
+      if (mounted) setState(() => _ride = r);
+    } catch (e) {
+      debugPrint('Ride did not load: $e');
+      if (mounted) setState(() => _failed = true);
     }
   }
 
-  Future<void> _fetchRideData() async {
+  Future<void> _loadStats() async {
     try {
-      final data = await RideService.getRideById(widget.rideId);
-      if (mounted) {
-        setState(() {
-          rideData = data;
-          isLoading = false;
-        });
-        _fetchPerformanceStats();
-      }
+      final res = await ApiClient.get('/api/rides/stats/driver');
+      if (mounted && res.statusCode == 200) setState(() => _stats = jsonDecode(res.body) as Map<String, dynamic>);
     } catch (e) {
-      debugPrint("Error: $e");
-      if (mounted) setState(() => isLoading = false);
-    }
-  }
-
-  Future<void> _fetchPerformanceStats() async {
-    try {
-      final response = await ApiClient.get('/api/rides/stats/driver');
-      if (!mounted) return;
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        setState(() {
-          totalRidesCompleted = data['totalRides'] ?? 0;
-          totalDistanceDriven = data['totalDistanceKm'] ?? 0;
-          totalOnlineTimeMins = data['totalOnlineTimeMins'] ?? 0;
-        });
-      }
-    } catch (e) {
-      debugPrint('Error fetching driver stats: $e');
+      debugPrint('Stats did not load: $e');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final r = _ride, c = context.c;
+    if (r == null) return Scaffold(body: _failed ? RideFailed(onRetry: _load) : const RideLoading());
 
-    if (isLoading) {
-      return Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        body: const Center(child: CircularProgressIndicator()),
-      );
-    }
+    // Only people who really rode; someone who never got in or was removed pays nothing
+    final kicked = {for (final e in r.raw['kicked'] as List? ?? const []) e.toString().toLowerCase()};
+    final rode = r.riders.where((p) => p.boarded && !kicked.contains(p.email)).toList();
+    final earned = rode.fold(0, (n, p) => n + p.fare);
+    final km = r.distance > 0 ? ', ${r.distance.toStringAsFixed(1)} km' : '';
+    final took = minutesBetween(r.raw['startedAt'], r.raw['completedAt']);
+    final rides = (_stats?['totalRides'] as num?)?.toInt() ?? 0;
 
-    // Extracting data
-    List boardedPassengers = rideData?['boardedPassengers'] ?? [];
-    List droppedPassengers = rideData?['droppedPassengers'] ?? [];
-    List kickedPassengers = rideData?['kicked'] ?? [];
-    
-    // Build kicked set to exclude from earnings
-    Set<String> kickedSet = {};
-    for (var p in kickedPassengers) {
-      kickedSet.add(p.toString());
-    }
-
-    // People who were actually in the ride (boarded or dropped) — exclude kicked
-    Set<String> allInRide = {};
-    for (var p in boardedPassengers) {
-      if (!kickedSet.contains(p.toString())) allInRide.add(p.toString());
-    }
-    for (var p in droppedPassengers) {
-      if (!kickedSet.contains(p.toString())) allInRide.add(p.toString());
-    }
-
-    List<String> inRideNames = [];
-    for (var email in allInRide) {
-      String name = rideData?['riderDetails']?[email]?['riderName'] ?? email.split('@')[0];
-      inRideNames.add(name);
-    }
-
-    String pickup = rideData?['pickupLocation']?.toString().isNotEmpty == true ? rideData!['pickupLocation'] : "Pickup Location";
-    String dest = rideData?['destination']?.toString().isNotEmpty == true ? rideData!['destination'] : "Destination";
-    
-    // Format date properly if it exists, otherwise just today
-    String dateStr = rideData?['departureTime'] ?? "Today";
-    
-    int totalEarnings = 0;
-    List<Map<String, dynamic>> earningsList = [];
-    for (var p in allInRide) {
-      final int fare = totalFareOf(rideData?['riderDetails']?[p]);
-      String name = rideData?['riderDetails']?[p]?['riderName'] ?? p.toString();
-      bool isVerified = rideData?['riderDetails']?[p]?['verificationStatus'] == 'verified';
-      earningsList.add({'name': name, 'fare': fare, 'isVerified': isVerified});
-      totalEarnings += fare;
-    }
-
-    String distance = "0.0 km";
-    String duration = "0 mins";
-    if (rideData?['status'] == 'cancelled') {
-      distance = "0.0 km";
-      duration = "0 mins";
-    } else {
-      String d = (rideData?['totalDistance'] ?? rideData?['distance'] ?? "0.0").toString();
-      double distValue = double.tryParse(d.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0.0;
-      distance = "${distValue.toStringAsFixed(1)} km";
-      
-      if (rideData?['startedAt'] != null && rideData?['completedAt'] != null) {
-        try {
-          DateTime start = DateTime.parse(rideData!['startedAt']);
-          DateTime end = DateTime.parse(rideData!['completedAt']);
-          int diffMins = end.difference(start).inMinutes;
-          duration = "${diffMins < 0 ? 0 : diffMins} mins";
-        } catch (e) {
-          debugPrint("Error parsing dates: $e");
-        }
-      }
-    }
-
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) {
-          Navigator.of(context).popUntil((route) => route.isFirst);
-        }
-      },
-      child: Scaffold(
-      backgroundColor: isDark ? const Color(0xFF111111) : Colors.white,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 32.0),
+    return DonePage(
+      title: 'Nice drive',
+      sub:
+          '${placeName(r.raw['pickupLocation']?.toString() ?? '')} to ${placeName(r.raw['destination']?.toString() ?? '')}$km',
+      cards: [
+        RCard(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SuccessIcon(),
-              const SizedBox(height: 24),
-              Text(
-                "Ride Completed!",
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                  color: isDark ? Colors.white : Colors.black,
+              Text('You earned', style: T.body.copyWith(color: c.sub)),
+              const SizedBox(height: 6),
+              Text(rupees(earned), style: T.figure(58, color: c.ink)),
+              const SizedBox(height: 16),
+              const Line(),
+              for (final p in rode)
+                PersonRow(
+                  name: p.name,
+                  verified: p.verified,
+                  avatar: 40,
+                  height: 62,
+                  trailing: Text(rupees(p.fare), style: T.figure(20, color: c.ink)),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                "Great job! You've completed the ride successfully.",
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14,
-                  color: isDark ? Colors.white54 : Colors.grey[600],
+              if (rode.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Text('Nobody rode along this time.', style: T.body.copyWith(color: c.sub)),
                 ),
-              ),
-              const SizedBox(height: 32),
-
-              TripSummaryCard(
-                isDark: isDark,
-                dateStr: dateStr,
-                pickup: pickup,
-                dest: dest,
-                distance: distance,
-                duration: duration,
-                passengers: "${allInRide.length}",
-                totalEarnings: "$totalEarnings",
-              ),
-              const SizedBox(height: 20),
-
-              PerformanceCard(
-                isDark: isDark,
-                totalRidesCompleted: totalRidesCompleted,
-                totalOnlineTimeMins: totalOnlineTimeMins,
-                totalDistanceDriven: totalDistanceDriven,
-              ),
-              const SizedBox(height: 20),
-
-              EarningsBreakdownCard(
-                isDark: isDark,
-                earningsList: earningsList,
-                totalEarnings: totalEarnings,
-              ),
-              const SizedBox(height: 32),
-
-              // Back to Home Button
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: isDark ? const Color(0xFF2C2C2C) : Colors.black,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: BorderSide(color: isDark ? Colors.white24 : Colors.transparent),
-                    ),
-                    elevation: 0,
-                  ),
-                  onPressed: () {
-                    Navigator.of(context).popUntil((route) => route.isFirst);
-                  },
-                  icon: const Icon(Icons.home_filled, size: 20),
-                  label: const Text(
-                    "Back to Home",
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
             ],
           ),
         ),
-      ),
-    ),
+        if (rides > 0 || took != null)
+          RCard(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+            child: Row(
+              children: [
+                if (took != null) Expanded(child: Fact('This ride', lasted(took))),
+                if (rides > 0) Expanded(child: Fact('Rides driven', '$rides')),
+                if (rides > 0)
+                  Expanded(child: Fact('In total', '${(_stats?['totalDistanceKm'] as num?)?.round() ?? 0} km')),
+              ],
+            ),
+          ),
+      ],
+      foot: RButton('Back to home', onTap: () => Navigator.of(context).popUntil((r) => r.isFirst)),
     );
   }
 }

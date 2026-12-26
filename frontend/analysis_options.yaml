@@ -26,3 +26,7 @@ linter:
 
 # Additional information about this file can be found at
 # https://dart.dev/guides/language/analysis-options
+
+# Room for a widget and its arguments on one line
+formatter:
+  page_width: 120
