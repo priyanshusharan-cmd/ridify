@@ -60,9 +60,9 @@ class HomeTab extends StatefulWidget {
 class _HomeTabState extends State<HomeTab> {
   final _scroll = ScrollController();
   final _pull = PullState();
-  final _tip = ValueNotifier<(String, double)>(('Pull to refresh', 0));
-  String? _news;
-  Timer? _newsGone;
+  final _tip = ValueNotifier<(String, double)>(('Refresh', 0));
+  bool _failed = false;
+  Timer? _failedGone;
 
   /// How far down the cards wait while refreshing.
   static const _room = 60.0;
@@ -85,38 +85,33 @@ class _HomeTabState extends State<HomeTab> {
   void _tell() {
     final stage = _pull.stage.value;
     final held = stage == PullStage.ready || stage == PullStage.working;
-    final text =
-        _news ??
-        switch (stage) {
-          PullStage.ready => 'Let go to refresh',
-          PullStage.working => 'Checking for rides',
-          _ => 'Pull to refresh',
-        };
+    final text = _failed ? 'Couldn’t refresh' : (held && stage == PullStage.working ? 'Refreshing' : 'Refresh');
     final closing = stage == PullStage.done || stage == PullStage.failed;
-    _tip.value = (text, held || _news != null ? 1 : (closing ? 0 : ((_pull.drop.value - 22) / 34).clamp(0, 1)));
+    // Leaves with the words it had, instead of changing them on the way out
+    _tip.value = (
+      closing && !_failed ? _tip.value.$1 : text,
+      held || _failed ? 1 : (closing ? 0 : ((_pull.drop.value - 22) / 34).clamp(0, 1)),
+    );
   }
 
   Future<bool> _refresh() async {
-    final before = _waiting;
+    _failedGone?.cancel();
+    _failed = false;
     final ok = await MountainFilm.instance.during(refreshNicely(widget.onRefresh));
     if (!mounted) return ok;
-    final more = _waiting - before;
-    _news = widget.offline || !ok
-        ? 'Couldn’t refresh. Try again.'
-        : (more > 0 ? '$more new request${more == 1 ? '' : 's'}' : 'You’re up to date');
-    // Stays to be read while the cards are already back in place
-    _newsGone?.cancel();
-    _newsGone = Timer(const Duration(milliseconds: 1500), () {
-      _news = null;
-      if (mounted) _tell();
-    });
+    if (widget.offline || !ok) {
+      _failed = true;
+      _failedGone = Timer(const Duration(milliseconds: 1800), () {
+        _failed = false;
+        if (mounted) _tell();
+      });
+    }
     _tell();
     return ok;
   }
 
   Iterable<RideView> get _mine =>
       widget.rides.whereType<Map<String, dynamic>>().map(RideView.new).where((r) => r.isCurrentFor(widget.email));
-  int get _waiting => _mine.where((r) => r.isDriver(widget.email)).fold(0, (n, r) => n + r.requests.length);
 
   /// On the road first, then whichever leaves soonest.
   RideView? get _next {
@@ -183,7 +178,7 @@ class _HomeTabState extends State<HomeTab> {
 
   @override
   void dispose() {
-    _newsGone?.cancel();
+    _failedGone?.cancel();
     _scroll.dispose();
     _pull.dispose();
     _tip.dispose();

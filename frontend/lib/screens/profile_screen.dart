@@ -160,7 +160,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final c = context.c, top = MediaQuery.paddingOf(context).top;
     return RefreshPage(
       onRefresh: _load,
-      what: 'changes',
       top: top,
       slivers: [
         SliverPadding(

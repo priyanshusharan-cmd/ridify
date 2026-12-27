@@ -82,6 +82,7 @@ class _PullAreaState extends State<PullArea> with SingleTickerProviderStateMixin
   /// Holds the content down without the finger's help.
   late final AnimationController _hold;
   bool _dragging = false, _handing = false;
+  late final _physics = _LightPull(parent: const AlwaysScrollableScrollPhysics(), locked: () => _busy);
 
   @override
   void initState() {
@@ -173,11 +174,7 @@ class _PullAreaState extends State<PullArea> with SingleTickerProviderStateMixin
           child: RepaintBoundary(
             child: NotificationListener<ScrollNotification>(
               onNotification: _heard,
-              child: CustomScrollView(
-                controller: _scroll,
-                physics: const _LightPull(parent: AlwaysScrollableScrollPhysics()),
-                slivers: widget.slivers,
-              ),
+              child: CustomScrollView(controller: _scroll, physics: _physics, slivers: widget.slivers),
             ),
           ),
         ),
@@ -188,10 +185,26 @@ class _PullAreaState extends State<PullArea> with SingleTickerProviderStateMixin
 
 /// Bounces like every iPhone list, but gives way more easily at the start.
 class _LightPull extends BouncingScrollPhysics {
-  const _LightPull({super.parent});
+  const _LightPull({super.parent, required this.locked});
+
+  /// While a refresh is running, pulling again does nothing. It used to add up
+  /// with the space already held open and throw the page down the screen.
+  final ValueGetter<bool> locked;
 
   @override
-  _LightPull applyTo(ScrollPhysics? ancestor) => _LightPull(parent: buildParent(ancestor));
+  _LightPull applyTo(ScrollPhysics? ancestor) => _LightPull(parent: buildParent(ancestor), locked: locked);
+
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) =>
+      offset > 0 && position.pixels <= position.minScrollExtent && locked()
+      ? 0
+      : super.applyPhysicsToUserOffset(position, offset);
+
+  @override
+  double applyBoundaryConditions(ScrollMetrics position, double value) =>
+      value < position.minScrollExtent && value < position.pixels && locked()
+      ? value - math.max(position.minScrollExtent, math.min(position.pixels, position.minScrollExtent))
+      : super.applyBoundaryConditions(position, value);
 
   @override
   double frictionFactor(double overscrollFraction) => .7 * math.pow(1 - overscrollFraction, 2).toDouble();
@@ -202,22 +215,12 @@ class _LightPull extends BouncingScrollPhysics {
 /// Pull and a small car rolls backwards with the finger, like a wind-up toy.
 /// Let go and it drives while the app looks for news, then speeds off.
 class RefreshPage extends StatelessWidget {
-  const RefreshPage({
-    super.key,
-    required this.onRefresh,
-    required this.slivers,
-    this.controller,
-    this.what = 'rides',
-    this.top = 0,
-  });
+  const RefreshPage({super.key, required this.onRefresh, required this.slivers, this.controller, this.top = 0});
 
   /// May give back false to say there was no answer.
   final Future<void> Function() onRefresh;
   final List<Widget> slivers;
   final ScrollController? controller;
-
-  /// What is being looked for, as in "Checking for new rides".
-  final String what;
 
   /// Space to leave above the road, for screens that start under the clock.
   final double top;
@@ -231,7 +234,7 @@ class RefreshPage extends StatelessWidget {
     onRefresh: () => refreshNicely(onRefresh),
     room: WindUpCar.height + top,
     trigger: WindUpCar.height + top - 26,
-    behind: (context, pull) => WindUpCar(pull: pull, top: top, what: what),
+    behind: (context, pull) => WindUpCar(pull: pull, top: top),
     slivers: slivers,
   );
 }
@@ -254,10 +257,9 @@ Future<bool> refreshNicely(Future<void> Function() work) async {
 }
 
 class WindUpCar extends StatefulWidget {
-  const WindUpCar({super.key, required this.pull, required this.top, required this.what});
+  const WindUpCar({super.key, required this.pull, required this.top});
   final PullState pull;
   final double top;
-  final String what;
 
   static const height = 110.0;
 
@@ -339,11 +341,9 @@ class _WindUpCarState extends State<WindUpCar> with SingleTickerProviderStateMix
   }
 
   String _text(PullStage s) => switch (s) {
-    PullStage.idle || PullStage.pulling => 'Pull to refresh',
-    PullStage.ready => 'Let go to refresh',
-    PullStage.working => 'Checking for new ${widget.what}',
-    PullStage.done => 'Up to date',
-    PullStage.failed => 'Couldn’t refresh. Try again.',
+    PullStage.idle || PullStage.pulling || PullStage.ready => 'Refresh',
+    PullStage.working || PullStage.done => 'Refreshing',
+    PullStage.failed => 'Couldn’t refresh',
   };
 
   @override

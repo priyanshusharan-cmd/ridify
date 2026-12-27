@@ -55,6 +55,51 @@ void expectSmooth(({List<double> drag, List<double> still, List<double> after}) 
 void main() {
   setUpAll(loadLetters);
 
+  testWidgets('pulling again and again while it refreshes moves nothing', (tester) async {
+    var asked = 0;
+    await show(
+      tester,
+      Scaffold(
+        body: RefreshPage(
+          top: 47,
+          onRefresh: () async => asked++,
+          slivers: const [SliverToBoxAdapter(child: SizedBox(height: 300, child: Text('first')))],
+        ),
+      ),
+    );
+    double place() => tester.getTopLeft(find.text('first')).dy;
+    final start = place(), path = <double>[];
+    Future<void> pull() async {
+      final finger = await tester.startGesture(const Offset(190, 480));
+      for (var i = 0; i < 8; i++) {
+        await finger.moveBy(const Offset(0, 40));
+        await tester.pump(const Duration(milliseconds: 16));
+        path.add(place());
+      }
+      await finger.up();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        path.add(place());
+      }
+    }
+
+    await pull();
+    final deepest = path.reduce((a, b) => a > b ? a : b);
+    path.clear();
+    while (path.length < 40) {
+      await pull(); // still busy with the first one
+    }
+    expect(path.every((y) => y <= deepest + 1), isTrue, reason: 'thrown down the page');
+    expect(jerk(path), lessThan(8));
+    expect(asked, 1);
+    await settle(tester, 30);
+    expect(place(), closeTo(start, .01));
+    await pull();
+    expect(asked, 2, reason: 'and the next one works again');
+    await settle(tester, 30);
+    await close(tester);
+  });
+
   testWidgets('a list follows the finger and settles without a jump', (tester) async {
     var asked = 0;
     await show(

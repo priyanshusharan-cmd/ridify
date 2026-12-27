@@ -89,23 +89,15 @@ Future<void> _openId(BuildContext context, Object? url) async {
 
 /// Loading, failed or the real thing.
 class _Page extends StatelessWidget {
-  const _Page({
-    required this.loading,
-    required this.error,
-    required this.onRefresh,
-    required this.slivers,
-    this.what = 'changes',
-  });
+  const _Page({required this.loading, required this.error, required this.onRefresh, required this.slivers});
   final bool loading;
   final String? error;
   final Future<void> Function() onRefresh;
   final List<Widget> slivers;
-  final String what;
 
   @override
   Widget build(BuildContext context) => RefreshPage(
     onRefresh: onRefresh,
-    what: what,
     slivers: [
       if (error != null)
         SliverFillRemaining(
@@ -1286,7 +1278,6 @@ class _RidesState extends State<_Rides> {
             loading: _loading,
             error: _error,
             onRefresh: _load,
-            what: 'rides',
             slivers: [
               if (_rides.isEmpty)
                 const SliverFillRemaining(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +10,16 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 /// Plays films by the test's own clock, and can be stopped the way a phone does.
 class _Player extends VideoPlayerPlatform {
   _Player(this.now);
-  final DateTime Function() now;
+  DateTime Function() now;
+
+  /// Every test has a clock of its own.
+  void use(DateTime Function() clock) {
+    for (final id in _at.keys) {
+      _hold(id);
+    }
+    now = clock;
+  }
+
   final _at = <int, Duration>{};
   final _since = <int, DateTime>{};
   final _speed = <int, double>{};
@@ -29,6 +39,11 @@ class _Player extends VideoPlayerPlatform {
         ? at
         : (id == 0 ? Duration(microseconds: at.inMicroseconds % _length[id]!.inMicroseconds) : _length[id]!);
   }
+
+  Duration where(int id) => _where(id);
+
+  /// How long a jump takes, as on a real phone.
+  Duration slow = Duration.zero;
 
   /// The system stops the film and tells nobody.
   void stall(int id) => _hold(id);
@@ -51,11 +66,16 @@ class _Player extends VideoPlayerPlatform {
     VideoEvent(eventType: VideoEventType.initialized, duration: _length[id], size: const Size(1320, 2854)),
   );
   @override
-  Future<void> play(int id) async => _since[id] ??= now();
+  Future<void> play(int id) async {
+    if (slow > Duration.zero) await Future<void>.delayed(slow ~/ 2);
+    _since[id] ??= now();
+  }
+
   @override
   Future<void> pause(int id) async => _hold(id);
   @override
   Future<void> seekTo(int id, Duration to) async {
+    if (slow > Duration.zero) await Future<void>.delayed(slow);
     _at[id] = to;
     if (playing(id)) _since[id] = now();
   }
@@ -141,5 +161,56 @@ void main() {
     }
     film.covered = true;
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('hammering refresh never makes the picture jump', (tester) async {
+    final player = VideoPlayerPlatform.instance as _Player
+      ..use(tester.binding.clock.now)
+      ..slow = const Duration(milliseconds: 90);
+    final film = MountainFilm.instance;
+    await tester.pumpWidget(const SizedBox());
+    film.covered = false;
+    film.rest();
+    final dice = math.Random(7);
+    final jumps = <String>[];
+    // A needless restart is a stutter
+    var restarts = 0;
+    final said = debugPrint;
+    debugPrint = (m, {wrapWidth}) => (m ?? '').contains('stood still') ? restarts++ : null;
+    double at(int id) => player.where(id).inMicroseconds / 1e6;
+    var was = film.showStop, seen = at(was ? 1 : 0), next = 0, wasState = film.state;
+    // Where the drive is at the blink the two films show the same road
+    double road(double stop) => ((stop / 2.1).floor() + .55 + (stop % 2.1 - 1.1)) % 8;
+    for (var t = 0; t < 90000; t += 16) {
+      if (t >= next) {
+        unawaited(film.during(Future<void>.delayed(Duration(milliseconds: 80 + dice.nextInt(900)))));
+        next = t + 60 + dice.nextInt(t % 20000 < 12000 ? 500 : 2600);
+      }
+      await tester.pump(const Duration(milliseconds: 16));
+      final now = film.showStop, p = at(now ? 1 : 0);
+      if (now == was) {
+        var step = p - seen;
+        if (!now) step = (step + 4) % 8 - 4;
+        // Standing still, one leg may give way to the next: the same picture
+        final parked = now && (seen % 2.1 > 1.95 || seen % 2.1 < .25) && (p % 2.1 < .25 || p % 2.1 > 1.95);
+        if ((step < -.02 || step > .08) && !parked) jumps.add('$t ms ${wasState.name}>${film.state.name}: $seen > $p');
+      } else {
+        final d = ((now ? road(p) - seen : p - road(seen)) + 4) % 8 - 4;
+        if (d.abs() > .09) jumps.add('$t ms switch to ${film.state.name}: ${d.toStringAsFixed(2)} s');
+      }
+      was = now;
+      seen = p;
+      wasState = film.state;
+    }
+    debugPrint = said;
+    debugPrint('JUMPS ${jumps.length} RESTARTS $restarts: ${jumps.take(14).join(' | ')}');
+    expect(jumps, isEmpty);
+    expect(restarts, 0, reason: 'nothing was wrong with the film');
+    for (var t = 0; t < 8000 && film.state != Drive.resting; t += 16) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(film.state, Drive.resting);
+    film.covered = true;
+    await tester.pump(const Duration(seconds: 2));
   });
 }

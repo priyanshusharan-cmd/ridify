@@ -615,7 +615,6 @@ class RideLobby extends StatelessWidget {
         Expanded(
           child: RefreshPage(
             onRefresh: onRefresh,
-            what: 'changes',
             top: top,
             slivers: [
               SliverToBoxAdapter(

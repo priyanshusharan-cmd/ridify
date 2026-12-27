@@ -47,7 +47,7 @@ void main() {
     await http.runWithClient(
       () async {
         await start(tester);
-        await settle(tester, 30);
+        await settle(tester, 48);
         expect(find.text('Connecting to server'), findsOneWidget);
         expect(find.text('Welcome back'), findsNothing);
         await settle(tester, 400); // Render can take most of a minute

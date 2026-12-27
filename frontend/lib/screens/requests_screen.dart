@@ -124,7 +124,6 @@ class _RequestsScreenState extends State<RequestsScreen> {
           Expanded(
             child: RefreshPage(
               onRefresh: _load,
-              what: 'requests',
               slivers: [
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(kGutter, 0, kGutter, 18),
@@ -301,7 +300,11 @@ class _About extends StatelessWidget {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerRight,
-                    child: SeatsLine(filled: r.takenSeats, total: r.totalSeats, text: '${r.takenSeats} of ${r.totalSeats} taken'),
+                    child: SeatsLine(
+                      filled: r.takenSeats,
+                      total: r.totalSeats,
+                      text: '${r.takenSeats} of ${r.totalSeats} taken',
+                    ),
                   ),
                 ),
               ],
@@ -314,13 +317,7 @@ class _About extends StatelessWidget {
 }
 
 class _Ask extends StatelessWidget {
-  const _Ask(
-    this.who, {
-    required this.full,
-    required this.accepting,
-    required this.declining,
-    required this.onAnswer,
-  });
+  const _Ask(this.who, {required this.full, required this.accepting, required this.declining, required this.onAnswer});
   final Rider who;
   final bool full, accepting, declining;
   final ValueChanged<bool> onAnswer;

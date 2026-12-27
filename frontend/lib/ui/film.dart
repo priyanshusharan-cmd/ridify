@@ -102,17 +102,19 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Done as soon as the car can be seen moving, or it is clear that it won't.
   Future<void> moving({Duration most = const Duration(milliseconds: 2500)}) async {
-    final since = Stopwatch()..start();
-    while (since.elapsed < most && _state != Drive.still) {
+    const step = Duration(milliseconds: 30);
+    var waited = Duration.zero;
+    while (waited < most && _state != Drive.still) {
       if (_drive != null && await _time(_drive!) > .05) break;
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await Future<void>.delayed(step);
+      waited += step;
     }
-    debugPrint('Film: ${_state.name} after ${since.elapsedMilliseconds} ms');
   }
 
   void _become(Drive next) {
     if (_state == next) return;
     _state = next;
+    _seenAt = -1; // judged afresh: the other film, or a new start
     notifyListeners();
   }
 
@@ -242,7 +244,7 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
       _nudges = 0;
       return false;
     }
-    if (now - _seenWhen < const Duration(milliseconds: 350)) return false;
+    if (now - _seenWhen < const Duration(milliseconds: 900)) return false;
     _seenWhen = now;
     if (_off) return true;
     if (_nudges++ < 4) {
