@@ -35,7 +35,7 @@
 
 Every ride is live. Drivers stream GPS over WebSockets, riders watch the car approach on the map, and everyone in the car shares a chat. Each step of the trip (request, accept, arrive, board, drop off, pay) is checked by the server and pushed to every phone instantly.
 
-One Flutter codebase runs on **Android and iOS**, and version 1 is still on the web. It talks to a **Node.js + Express 5 + Socket.IO** backend on **MongoDB**, with an admin panel for moderation and KYC.
+One Flutter codebase runs on **Android, iOS and the web**. It talks to a **Node.js + Express 5 + Socket.IO** backend on **MongoDB**, with an admin panel for moderation and KYC.
 
 <br/>
 
@@ -265,13 +265,13 @@ So a rider covering 40% of a ₹200 trip pays **₹80** per seat. Anyone riding 
 
 ## 📲 Download
 
-Get version 2 from the **[v2.0.0 release](https://github.com/priyanshusharan-cmd/ridify/releases/tag/v2.0.0)**. It takes the place of version 1 on your phone and keeps your account and rides. Each release is built by GitHub Actions from the tagged commit.
+Get version 2 from the **[v2.0.0 release](https://github.com/priyanshusharan-cmd/ridify/releases/tag/v2.0.0)**. It takes the place of version 1 on your phone and keeps your account and rides. Version 1 stays available as [v1.0.0](https://github.com/priyanshusharan-cmd/ridify/releases/tag/v1.0.0) and on the [`release/1.x`](https://github.com/priyanshusharan-cmd/ridify/tree/release/1.x) branch. Each release is built by GitHub Actions from the tagged commit.
 
 | Platform | File | How to install |
 |---|---|---|
 | Android | `Ridify-v2.0.0.apk` | Open the APK on your phone and allow *Install unknown apps* when prompted. |
 | iOS | `Ridify-v2.0.0.ipa` | Unsigned build. Sideload it with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using your Apple ID, or build from source with Xcode. |
-| Web | — | [ridify.onrender.com](https://ridify.onrender.com) still runs version 1 |
+| Web | — | [ridify.onrender.com](https://ridify.onrender.com) |
 
 `SHA256SUMS.txt` in each release lets you verify the files.
 
@@ -284,7 +284,7 @@ Get version 2 from the **[v2.0.0 release](https://github.com/priyanshusharan-cmd
 **1. Clone**
 
 ```bash
-git clone -b v2.0.0 https://github.com/priyanshusharan-cmd/ridify.git
+git clone https://github.com/priyanshusharan-cmd/ridify.git
 cd ridify
 ```
 

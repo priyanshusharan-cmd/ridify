@@ -75,6 +75,10 @@ typedef _Raw = ({
   List<(String, double, double, double, double, double)> names,
 });
 
+/// Undoes how the format stores negative numbers. Written without ^, which in a
+/// browser never gives a negative number.
+int _signed(int n) => n.isEven ? n ~/ 2 : -((n + 1) ~/ 2);
+
 const _park = 0, _water = 1, _runway = 2, _firstRoad = 3, _roadKinds = 6;
 
 /// Reads the compact format the map data comes in (a Mapbox vector tile).
@@ -162,7 +166,7 @@ _Raw _read(Uint8List bytes, int z, int x, int y) {
             4 || 5 => v.number(),
             6 => (() {
               final n = v.number();
-              return (n >> 1) ^ -(n & 1);
+              return _signed(n);
             })(),
             7 => v.number() == 1,
             _ => null,
@@ -240,8 +244,8 @@ _Raw _read(Uint8List bytes, int z, int x, int y) {
             continue;
           }
           final a = shape.number(), b = shape.number();
-          px += (a >> 1) ^ -(a & 1);
-          py += (b >> 1) ^ -(b & 1);
+          px += _signed(a);
+          py += _signed(b);
           if (what == 1 && points.isNotEmpty) {
             found.add(points);
             points = <double>[];

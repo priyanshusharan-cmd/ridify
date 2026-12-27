@@ -20,7 +20,7 @@
 > [!NOTE]
 > **About this manual**
 >
-> This document is the single authoritative reference for every feature, workflow, and technical detail in the Ridify application. It is structured so that **casual users** can jump straight to the [Quick-Start Guide](#part-i-quick-start-guide-5-minutes) and start using the app immediately, while **power users, developers, and administrators** can find exhaustive technical detail in the later parts.<br><br>The pictures show version 2.0 on an iPhone 18 Pro. For version 1, read [this manual on the `main` branch](https://github.com/priyanshusharan-cmd/ridify/blob/main/USER_MANUAL.md).
+> This document is the single authoritative reference for every feature, workflow, and technical detail in the Ridify application. It is structured so that **casual users** can jump straight to the [Quick-Start Guide](#part-i-quick-start-guide-5-minutes) and start using the app immediately, while **power users, developers, and administrators** can find exhaustive technical detail in the later parts.<br><br>The pictures show version 2.0 on an iPhone 18 Pro. For version 1, read [this manual on the `release/1.x` branch](https://github.com/priyanshusharan-cmd/ridify/blob/release/1.x/USER_MANUAL.md).
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
@@ -193,7 +193,7 @@ Before diving into the app, it helps to understand these core concepts:
 |----------|-------------|
 | Android | ✅ APK in the [v2.0.0 release](https://github.com/priyanshusharan-cmd/ridify/releases/tag/v2.0.0) |
 | iPhone | ✅ Unsigned IPA in the same release, to sideload or build with Xcode |
-| Web | The [web demo](https://ridify.onrender.com) still runs version 1 |
+| Web | ✅ [ridify.onrender.com](https://ridify.onrender.com) |
 
 ### 2.2 Minimum Device Requirements
 
