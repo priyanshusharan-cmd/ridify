@@ -382,7 +382,7 @@ Home puts one big question first: **Where to?** Under it are your next ride, **O
 
 Version 2.0 has one light, black-and-white look. A dark one is planned.
 
-If you turn on **Reduce Motion**, the films are replaced by still pictures and pages fade instead of sliding. **Low Power Mode** also swaps the films for still pictures.
+If you turn on **Reduce Motion**, the films are replaced by still pictures and pages fade instead of sliding. In **Low Power Mode** only the opening and Home still move.
 
 ### 5.3 Real-Time Connectivity
 

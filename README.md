@@ -122,7 +122,7 @@ A dashboard with live stats, user management, bans, force-cancel, and review of 
 <td valign="top">
 
 ### 🎬 Made to move
-A black-and-white look with 3D-rendered cars you can turn with your finger, a road map drawn on the phone, and a real clock and calendar. **Reduce Motion**, Low Power Mode, VoiceOver and large text are all respected.
+A black-and-white look with 3D-rendered cars you can turn with your finger, a road map drawn on the phone, and a real clock and calendar. **Reduce Motion**, VoiceOver and large text are all respected.
 
 </td>
 </tr>

@@ -132,25 +132,40 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
   void didChangeDependencies() {
     super.didChangeDependencies();
     final calm = Motion.calm(context);
+    MountainFilm.instance.load(calm: calm);
     if (!_shown) {
       _shown = true;
-      precacheImage(const AssetImage('assets/film/drive.webp'), context)
-          .timeout(const Duration(milliseconds: 700), onTimeout: () {})
-          .whenComplete(WidgetsBinding.instance.allowFirstFrame)
-          .then((_) => mounted ? precacheImage(const AssetImage('assets/film/rest.webp'), context) : null);
+      _reveal();
     }
-    MountainFilm.instance.load(calm: calm);
     // Covered by another page: the film rests too
     MountainFilm.instance.covered = !TickerMode.valuesOf(context).enabled;
     MountainFilm.instance.typing = MediaQuery.viewInsetsOf(context).bottom > 80;
   }
 
+  /// The phone shows the logo until the car is on the move, so the splash never
+  /// stands still. The pictures are only for when there is no film.
+  Future<void> _reveal() async {
+    unawaited(precacheImage(const AssetImage('assets/film/rest.webp'), context));
+    await Future.wait([
+      precacheImage(
+        const AssetImage('assets/film/drive.webp'),
+        context,
+      ).timeout(const Duration(milliseconds: 700), onTimeout: () {}),
+      MountainFilm.instance.moving(),
+    ]);
+    WidgetsBinding.instance.allowFirstFrame();
+    _visible.complete();
+  }
+
+  final _visible = Completer<void>();
+
   Future<void> _open() async {
     // Render puts the server to sleep. The splash wakes it and waits for it,
     // so log in and home work the moment they open.
     var awake = HealthService().waitUntilAwake();
-    final started = DateTime.now();
     final account = await Account.saved();
+    await _visible.future;
+    final started = DateTime.now();
     if (account == null) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       if (mounted) setState(() => _warm = true);
@@ -197,10 +212,11 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
     });
     if (next == Stage.home) {
       FocusManager.instance.primaryFocus?.unfocus();
-      MountainFilm.instance.rest();
-    } else {
-      MountainFilm.instance.roll();
+      // Off again for a moment, then it stops for good
+      MountainFilm.instance.during(Future<void>.delayed(const Duration(milliseconds: 700)));
     }
+    // Log in and sign up have the car standing, home lets it come to a stop
+    MountainFilm.instance.rest();
     final small = {_from, next}.containsAll(const [Stage.login, Stage.signup]);
     _move.duration = Motion.calm(context) ? const Duration(milliseconds: 1) : (small ? Motion.slow : Motion.opening);
     _move.forward(from: 0);

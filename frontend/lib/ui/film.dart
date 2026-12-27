@@ -24,7 +24,6 @@ enum Drive { loading, driving, braking, resting, leaving, still }
 class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   MountainFilm._() {
     WidgetsBinding.instance.addObserver(this);
-    PowerSaving.instance.addListener(_saveOrPlay);
   }
 
   static final MountainFilm instance = MountainFilm._();
@@ -57,7 +56,6 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   bool _hidden = false;
   bool _asleep = false;
   bool _typing = false;
-  bool _calm = false;
   Future<void>? _loading;
   Ticker? _ticker;
 
@@ -82,8 +80,7 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> load({bool calm = false}) => _loading ??= _load(calm);
 
   Future<void> _load(bool calm) async {
-    _calm = calm;
-    if (calm || await PowerSaving.instance.ask()) return _become(Drive.still);
+    if (calm) return _become(Drive.still);
     final options = VideoPlayerOptions(mixWithOthers: true); // never stops someone's music
     try {
       final drive = VideoPlayerController.asset('assets/film/drive.mp4', videoPlayerOptions: options);
@@ -103,24 +100,14 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Low Power Mode went on or off while the app is open.
-  void _saveOrPlay() {
-    if (_calm || _state == Drive.loading) return;
-    if (PowerSaving.instance.value) {
-      _ticker?.stop();
-      _drive?.pause();
-      _stop?.pause();
-      _become(Drive.still);
-    } else if (_drive == null) {
-      _loading = null;
-      load();
-    } else {
-      _showStop = false;
-      _aim = null;
-      _become(Drive.driving);
-      _play(_drive!);
-      _follow();
+  /// Done as soon as the car can be seen moving, or it is clear that it won't.
+  Future<void> moving({Duration most = const Duration(milliseconds: 2500)}) async {
+    final since = Stopwatch()..start();
+    while (since.elapsed < most && _state != Drive.still) {
+      if (_drive != null && await _time(_drive!) > .05) break;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
     }
+    debugPrint('Film: ${_state.name} after ${since.elapsedMilliseconds} ms');
   }
 
   void _become(Drive next) {
