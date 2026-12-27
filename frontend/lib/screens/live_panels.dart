@@ -257,8 +257,7 @@ class _DriverPanelState extends State<DriverPanel> {
 
     // The next thing to do has the big button; the list only offers what else
     // is possible, such as letting someone out early
-    Widget? action(TripStop s) =>
-        !s.done && s != p.current && s.kind == StopKind.drop && s.who.boarded && !nonstop
+    Widget? action(TripStop s) => !s.done && s != p.current && s.kind == StopKind.drop && s.who.boarded && !nonstop
         ? RButton(
             'Drop off',
             height: 44,
@@ -307,14 +306,7 @@ class _DriverPanelState extends State<DriverPanel> {
               ),
               const SizedBox(width: 10),
               if (!over)
-                RButton(
-                'End',
-                height: 47,
-                fontSize: 16,
-                expand: false,
-                look: Look.outline,
-                onTap: widget.onEnd,
-              ),
+                RButton('End', height: 47, fontSize: 16, expand: false, look: Look.outline, onTap: widget.onEnd),
             ],
           ),
           const SizedBox(height: 16),
@@ -1044,7 +1036,7 @@ Future<bool?> askToEnd(BuildContext context, List<Rider> who, {required bool abo
               ? 'Nobody rode along. You can finish this ride.'
               : aboard
               ? 'Everyone gets out here. Collect these fares, then finish.'
-              : 'Everyone is out of the car. Collect these fares, then finish.',
+              : 'Everyone is out of the car. These are the fares you collected.',
           style: T.of(16.5, 450, color: c.sub, height: 1.35),
         ),
         const SizedBox(height: 14),
@@ -1151,7 +1143,9 @@ class _StopRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c, name = stop.who.name, pick = stop.kind == StopKind.pickup;
-    final what = stop.done ? (pick ? '$name is in' : '$name got out') : '$name gets ${pick ? 'in' : 'out'}';
+    final what = stop.done
+        ? (!pick ? '$name got out' : (stop.who.dropped ? '$name got in' : '$name is in'))
+        : '$name gets ${pick ? 'in' : 'out'}';
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
