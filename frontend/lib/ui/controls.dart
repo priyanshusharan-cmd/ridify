@@ -6,7 +6,7 @@ import 'motion.dart';
 import 'press.dart';
 import 'tokens.dart';
 
-enum Look { main, quiet, outline, danger }
+enum Look { main, good, quiet, outline, danger }
 
 /// The app's button. One [Look.main] button per screen.
 class RButton extends StatelessWidget {
@@ -20,11 +20,15 @@ class RButton extends StatelessWidget {
     this.busy = false,
     this.expand = true,
     this.fontSize,
+    this.ink,
+    this.round = false,
   });
 
   /// The large button used while driving: readable and easy to hit at a glance.
   const RButton.drive(this.text, {super.key, required this.onTap, this.look = Look.main, this.busy = false, this.icon})
     : height = 76,
+      ink = null,
+      round = false,
       expand = true,
       fontSize = 22;
 
@@ -37,17 +41,25 @@ class RButton extends StatelessWidget {
   final bool expand;
   final double? fontSize;
 
+  /// Another colour for the words, such as red for taking something away.
+  final Color? ink;
+
+  /// Fully round ends, for a button that floats over a list.
+  final bool round;
+
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final (Color fill, Color ink) = switch (look) {
+    final (Color fill, Color tone) = switch (look) {
       Look.main => (c.accent, c.onAccent),
+      Look.good => (c.go, c.bg),
       Look.quiet => (c.soft, c.ink),
       Look.outline => (c.bg, c.ink),
       Look.danger => (c.badSoft, c.bad),
     };
+    final ink = this.ink ?? tone;
     final off = onTap == null && !busy;
-    final radius = height > 48 ? Corner.control : height / 2;
+    final radius = height > 48 && !round ? Corner.control : height / 2;
     final content = Row(
       key: ValueKey(text),
       mainAxisSize: MainAxisSize.min,
@@ -139,7 +151,7 @@ class RoundButton extends StatelessWidget {
                   ? const [BoxShadow(color: Color(0x2E000000), blurRadius: 12, offset: Offset(0, 3))]
                   : null,
             ),
-            child: RIcon(icon, size: iconSize, color: ink ?? c.ink, weight: 2),
+            child: RIcon(icon, size: iconSize, color: ink ?? c.ink, weight: icon == Ic.more ? 4 : 2),
           ),
           if (badge > 0) Positioned(top: -3, right: -3, child: CountDot(badge)),
         ],
@@ -365,12 +377,22 @@ class _RFieldState extends State<RField> {
 
 /// A sliding choice between a few options.
 class Choice<V> extends StatelessWidget {
-  const Choice({super.key, required this.options, required this.value, required this.onChanged, this.height = 50});
+  const Choice({
+    super.key,
+    required this.options,
+    required this.value,
+    required this.onChanged,
+    this.height = 50,
+    this.icons,
+  });
 
   final Map<V, String> options;
   final V value;
   final ValueChanged<V> onChanged;
   final double height;
+
+  /// A picture above each word.
+  final Map<V, Ic>? icons;
 
   @override
   Widget build(BuildContext context) {
@@ -413,12 +435,27 @@ class Choice<V> extends StatelessWidget {
                     },
                     child: SizedBox.expand(
                       child: Center(
-                        child: Text(
-                          options[k]!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: T.of(15, 700, color: c.ink, height: 1.2),
-                        ),
+                        child: icons == null
+                            ? Text(
+                                options[k]!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: T.of(15, 700, color: c.ink, height: 1.2),
+                              )
+                            : FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    RIcon(icons![k]!, size: 20, color: k == value ? c.ink : c.sub),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      options[k]!,
+                                      style: T.of(13.5, 700, color: k == value ? c.ink : c.sub, height: 1.2),
+                                    ),
+                                  ],
+                                ),
+                              ),
                       ),
                     ),
                   ),

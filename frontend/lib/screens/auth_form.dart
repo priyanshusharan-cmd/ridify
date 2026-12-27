@@ -150,6 +150,7 @@ class _AuthFormState extends State<AuthForm> with SingleTickerProviderStateMixin
       Toast.good(context, 'Code sent to $email');
       setState(() => _sent = true);
       _startWait(10 * 60);
+      _codeAt.requestFocus(); // the code is what comes next
     } catch (e) {
       final text = e.toString().replaceAll('Exception: ', '');
       _no(text);

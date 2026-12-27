@@ -25,6 +25,7 @@ import '../ui/tokens.dart';
 import 'chat_screen.dart';
 import 'driver_completing_screen.dart';
 import 'live_panels.dart';
+import 'requests_screen.dart' show askToCancel;
 import 'rider_completing_screen.dart';
 
 /// One ride, from getting ready to the last stop.
@@ -330,6 +331,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
     final first = _carAt == null;
     _carAt = at;
     _car.moveTo(at, calm: Motion.calm(context));
+    _car.face(_road.rest);
     if (_trail.isEmpty || const Distance()(_trail.last, at) > 8) _trail.add(at);
     _trailGrew.value++;
     if (_trail.length > 900) _trail.removeRange(0, 300);
@@ -364,6 +366,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
       for (final c in route['geometry']['coordinates'] as List)
         LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()),
     ], _car.at);
+    _car.face(_road.rest);
   }
 
   // ── The map ───────────────────────────────────────────────────────────────
@@ -379,7 +382,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
     final points = [?_carAt, ?goal, if (!widget.isDriver && _waiting) ?_myAt];
     if (points.isEmpty) return;
     final top = MediaQuery.paddingOf(context).top;
-    glideFit(points, padding: EdgeInsets.fromLTRB(64, top + 84, 64, _panel + 84), maxZoom: 15.8);
+    glideFit(points, padding: EdgeInsets.fromLTRB(56, top + 150, 56, _panel + 56), maxZoom: 15.8);
   }
 
   /// When the thing to do changes, the map looks at it again.
@@ -499,9 +502,17 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
   }
 
   Future<void> _finish() async {
-    final aboard = _ride!.riders.where((r) => r.boarded && !r.dropped).toList();
-    if (aboard.isNotEmpty && await askCollectAll(context, aboard) != true) return;
-    if (!mounted) return;
+    final r = _ride!, waiting = r.riders.where((x) => !x.boarded && !x.dropped).toList();
+    final aboard = r.riders.where((x) => x.boarded && !x.dropped).toList();
+    // Nobody may be forgotten: neither at a pickup nor in the car
+    if (waiting.isNotEmpty) {
+      return Toast.say(context, '${firstName(waiting.first.name)} isn’t in yet. To go without them, open Riders.');
+    }
+    if (aboard.isNotEmpty && r.route == 'flexible') {
+      return Toast.say(context, 'Drop off ${firstName(aboard.first.name)} first.');
+    }
+    final rode = [...r.riders.where((x) => x.dropped), ...aboard];
+    if (await askToEnd(context, rode, aboard: aboard.isNotEmpty) != true || !mounted) return;
     Map<String, dynamic>? done;
     if (!await _do('finish', () async => done = await RideService.endRide(widget.rideId)) || !mounted) return;
     setState(() => _ride = RideView(done!));
@@ -526,7 +537,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
       ride: () => _ride!,
       onRemove: (who) {
         Navigator.pop(context);
-        _remove(who);
+        _remove(who, missing: who.arrived);
       },
     ),
   );
@@ -610,6 +621,20 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
     if (mounted) Navigator.popUntil(context, (route) => route.isFirst);
   }
 
+  /// Calls the whole ride off, from the screen before it starts.
+  Future<void> _more() async {
+    final r = _ride;
+    if (r == null || await askToCancel(context, r, hint: 'Tap a rider to remove them first.') != true) return;
+    try {
+      await RideService.cancelRide(r.id, callerEmail: _me);
+      if (!mounted) return;
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      Toast.say(context, 'Ride cancelled');
+    } catch (e) {
+      if (mounted) Toast.bad(context, e.toString());
+    }
+  }
+
   // ── On screen ─────────────────────────────────────────────────────────────
 
   @override
@@ -633,12 +658,30 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
                 onStart: _startRide,
                 onRider: _openRider,
                 onChat: FeatureFlags.showChatButton ? _chat : null,
+                onMore: widget.isDriver ? _more : null,
               ),
       ),
     );
   }
 
+  Widget _follow(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _following,
+    builder: (context, on, _) => RoundButton(
+      Ic.locate,
+      label: 'Follow the ride',
+      size: 48,
+      floating: true,
+      fill: on ? null : context.c.accent,
+      ink: on ? null : context.c.onAccent,
+      onTap: () {
+        _following.value = true;
+        _frame();
+      },
+    ),
+  );
+
   Widget _map(BuildContext context, RideView r) {
+    final riding = !widget.isDriver && r.rider(_me).boarded;
     final c = context.c, top = MediaQuery.paddingOf(context).top, stops = _stops;
     final first = _carAt ?? stops.firstOrNull ?? _myAt ?? const LatLng(28.6315, 77.2167);
     return Stack(
@@ -695,25 +738,59 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
         ),
         const MapVeil(),
         Positioned(
-          left: kGutter,
-          top: top + 8,
-          child: RoundButton(Ic.back, label: 'Back', floating: true, onTap: () => Navigator.maybePop(context)),
-        ),
-        if (_gpsOff)
-          Positioned(
-            left: 78,
-            right: kGutter,
-            top: top + 8,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: _LocationOff(
-                driving: widget.isDriver,
-                onTap: () async {
-                  await Geolocator.openAppSettings();
-                },
+          left: 14,
+          right: 14,
+          top: top + 6,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (riding)
+                Row(
+                  children: [
+                    RoundButton(Ic.back, label: 'Back', floating: true, onTap: () => Navigator.maybePop(context)),
+                    const SizedBox(width: 12),
+                    const InPill(),
+                    const Spacer(),
+                    _follow(context),
+                  ],
+                )
+              else
+                _next(r),
+              const SizedBox(height: 13),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: _gpsOff
+                          ? _LocationOff(
+                              driving: widget.isDriver,
+                              onTap: () async {
+                                await Geolocator.openAppSettings();
+                              },
+                            )
+                          : widget.isDriver
+                          ? WeatherNote(lat: first.latitude, lng: first.longitude, look: WeatherLook.pill)
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Column(
+                    children: [
+                      if (!riding) ...[_follow(context), const SizedBox(height: 12)],
+                      NorthButton(
+                        map: map,
+                        onTap: faceNorth,
+                        icon: RIcon(Ic.compass, size: 22, color: c.ink),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-            ),
+            ],
           ),
+        ),
         Positioned(
           left: 0,
           right: 0,
@@ -721,41 +798,9 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, kGutter, 12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    const MapCredit(),
-                    const Spacer(),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        NorthButton(
-                          map: map,
-                          onTap: faceNorth,
-                          icon: RIcon(Ic.compass, size: 22, color: c.ink),
-                        ),
-                        const SizedBox(height: 12),
-                        ValueListenableBuilder(
-                          valueListenable: _following,
-                          builder: (context, on, _) => RoundButton(
-                            Ic.locate,
-                            label: 'Follow the ride',
-                            size: 48,
-                            floating: true,
-                            fill: on ? null : c.accent,
-                            ink: on ? null : c.onAccent,
-                            onTap: () {
-                              _following.value = true;
-                              _frame();
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+              const Align(
+                alignment: Alignment.centerRight,
+                child: Padding(padding: EdgeInsets.only(right: 14, bottom: 4), child: MapCredit()),
               ),
               _Sized(
                 onSize: (h) {
@@ -772,13 +817,17 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
     );
   }
 
+  static String _letter(Rider who) => who.name.isEmpty ? '?' : who.name.characters.first.toUpperCase();
+
   List<Marker> _marks(RideView r) {
     if (!widget.isDriver) {
       final mine = TripPlan.of(r).stops.where((s) => s.who.email == _me);
       return [
         for (final s in mine)
           if (!s.done && s.at != null)
-            s.kind == StopKind.pickup ? tagMarker(s.at!, 'Your pickup') : spotMarker(s.at!, start: false),
+            s.kind == StopKind.pickup
+                ? personMarker(s.at!, 'You', name: 'Your pickup')
+                : spotMarker(s.at!, start: false),
         if (_myAt != null && _waiting) Marker(point: _myAt!, width: 56, height: 56, child: const PersonDot()),
       ];
     }
@@ -788,142 +837,74 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
       for (final s in p.stops)
         if (!s.done && s.at != null && s != p.current && s.at != end)
           s.kind == StopKind.pickup
-              ? Marker(
-                  point: s.at!,
-                  width: 34,
-                  height: 34,
-                  child: Avatar(s.who.name, size: 34, ring: Colors.white),
-                )
+              ? personMarker(s.at!, _letter(s.who), name: firstName(s.who.name), now: false)
               : spotMarker(s.at!, start: false),
       for (final e in _waitingAt.entries)
         if (r.passengers.contains(e.key) && !r.boarded.contains(e.key))
           Marker(point: e.value, width: 56, height: 56, child: const PersonDot()),
       if (p.current?.at != null)
-        tagMarker(
-          p.current!.at!,
-          p.current!.kind == StopKind.pickup
-              ? firstName(p.current!.who.name)
-              : 'Drop ${firstName(p.current!.who.name)}',
-        ),
+        if (p.current!.kind == StopKind.pickup)
+          personMarker(p.current!.at!, _letter(p.current!.who), name: firstName(p.current!.who.name))
+        else if (p.current!.at == end)
+          spotMarker(end!, start: false)
+        else
+          personMarker(
+            p.current!.at!,
+            _letter(p.current!.who),
+            name: 'Drop ${firstName(p.current!.who.name)}',
+            dark: false,
+          ),
     ];
   }
 
-  Widget _driverPanel(RideView r) {
-    final p = TripPlan.of(r), s = p.current, who = s?.who, name = who == null ? '' : firstName(who.name);
-    final chat = FeatureFlags.showChatButton ? PanelTool(Ic.chat, 'Chat', _chat) : null;
-    final then = p.next == null
-        ? null
-        : '${p.next!.kind == StopKind.pickup ? 'Pick up' : 'Drop'} ${firstName(p.next!.who.name)} at ${p.next!.place}';
-    final dropped = r.riders.where((x) => x.dropped).toList();
-    final aboard = r.riders.where((x) => x.boarded && !x.dropped).toList();
-    final end = placeName((r.raw['destination'] ?? '').toString());
-
-    return switch (p.step) {
-      DriverStep.goToPickup => StepPanel(
-        id: 'go${who!.email}',
-        plan: p,
-        title: 'Pick up $name',
-        sub: s!.place,
-        tools: [PanelTool(Ic.nav, 'Directions', () => _directions(s.at, who.from)), ?chat],
-        main: 'I’ve arrived',
-        onMain: () => _arrive(who),
-        then: then,
-        onTrip: _openTrip,
-      ),
-      DriverStep.waitForRider => StepPanel(
-        id: 'wait${who!.email}',
-        plan: p,
-        title: 'Waiting for $name',
-        sub: 'They know you’re at ${s!.place}',
-        trailing: const Dots(size: 9),
-        tools: [?chat, PanelTool(Ic.user, 'Not here?', () => _remove(who, missing: true))],
-        main: '$name is in',
-        onMain: () => _board(who),
-        then: then,
-        onTrip: _openTrip,
-      ),
-      DriverStep.dropRider => StepPanel(
-        id: 'drop${who!.email}',
-        plan: p,
-        title: 'Drop off $name',
-        sub: s!.place,
-        trailing: Text(rupees(who.fare), style: T.figure(26, color: context.c.ink)),
-        tools: [PanelTool(Ic.nav, 'Directions', () => _directions(s.at, who.to)), ?chat],
-        main: 'Drop off $name',
-        onMain: () => _drop(who),
-        then: then,
-        onTrip: _openTrip,
-      ),
-      DriverStep.driveToEnd => StepPanel(
-        id: 'end',
-        plan: p,
-        title: 'Drive to $end',
-        sub: aboard.length == 1
-            ? '${firstName(aboard.first.name)} is in the car'
-            : 'All ${aboard.length} riders are in the car',
-        trailing: Text(rupees(aboard.fold(0, (n, x) => n + x.fare)), style: T.figure(26, color: context.c.ink)),
-        tools: [
-          PanelTool(
-            Ic.nav,
-            'Directions',
-            () => _directions(_stops.lastOrNull, (r.raw['destination'] ?? '').toString()),
-          ),
-          ?chat,
-        ],
-        main: 'We’re there',
-        busy: _busy == 'finish',
-        onMain: _finish,
-        onTrip: _openTrip,
-      ),
-      DriverStep.finish => StepPanel(
-        id: 'finish',
-        plan: p,
-        title: dropped.isEmpty ? 'Nobody left to drive' : 'That’s everyone',
-        sub: dropped.isEmpty
-            ? 'You can finish this ride'
-            : '${dropped.length} rider${dropped.length == 1 ? '' : 's'} dropped off',
-        below: dropped.isEmpty
-            ? null
-            : Row(
-                children: [
-                  Expanded(
-                    child: Text('You collected', style: T.body.copyWith(color: context.c.sub)),
-                  ),
-                  Text(rupees(dropped.fold(0, (n, x) => n + x.fare)), style: T.figure(34, color: context.c.ink)),
-                ],
-              ),
-        main: 'Finish ride',
-        busy: _busy == 'finish',
-        onMain: _finish,
-        onTrip: _openTrip,
-      ),
-    };
-  }
+  Widget _driverPanel(RideView r) => DriverPanel(
+    ride: r,
+    plan: TripPlan.of(r),
+    busy: _busy == 'finish',
+    onArrive: _arrive,
+    onBoard: _board,
+    onDrop: _drop,
+    onEnd: _finish,
+    onRiders: _openTrip,
+    onChat: FeatureFlags.showChatButton ? _chat : null,
+  );
 
   Widget _riderPanel(RideView r) {
-    final mine = r.rider(_me),
-        driver = firstName(r.driverName),
-        vehicle = r.vehicle == 'SUV' ? 'SUV' : r.vehicle.toLowerCase();
+    final driver = firstName(r.driverName);
     return RiderPanel(
-      id: '${mine.arrived}${mine.boarded}',
-      title: mine.boarded ? 'To ${placeName(mine.to)}' : (mine.arrived ? '$driver is here' : '$driver is on the way'),
-      sub: mine.boarded
-          ? [
-              placeDetail(mine.to).split(', ').first,
-              if (mine.distance > 0) '${mine.distance.toStringAsFixed(1)} km',
-            ].where((s) => s.isNotEmpty).join(', ')
-          : (mine.arrived ? 'Look for the $vehicle at ${placeName(mine.from)}' : 'Wait at ${placeName(mine.from)}'),
-      fare: mine.boarded ? mine.fare : null,
-      driver: r.driverName,
-      verified: r.driverVerified,
-      vehicle: r.vehicle,
-      note: mine.boarded || mine.arrived
-          ? null
-          : (_carAt == null ? 'Waiting for $driver’s location.' : 'Only $driver can see where you’re waiting.'),
-      onChat: FeatureFlags.showChatButton ? _chat : null,
-      main: mine.arrived && !mine.boarded ? 'I’m in the car' : null,
+      ride: r,
+      mine: r.rider(_me),
       busy: _busy == 'board',
-      onMain: () => _board(mine),
+      note: _carAt == null ? 'Waiting for $driver’s location.' : 'Only $driver can see where you’re waiting.',
+      onChat: FeatureFlags.showChatButton ? _chat : null,
+      onBoard: () => _board(r.rider(_me)),
+    );
+  }
+
+  /// Where to go next, or for a rider, where the car is.
+  Widget _next(RideView r) {
+    if (!widget.isDriver) {
+      final mine = r.rider(_me), driver = firstName(r.driverName);
+      return mine.arrived
+          ? NextBar(title: 'Board now', sub: '$driver is at your pickup', dark: true)
+          : NextBar(title: '$driver is on the way', sub: 'Wait at ${placeName(mine.from)}');
+    }
+    final p = TripPlan.of(r), s = p.current, end = (r.raw['destination'] ?? '').toString();
+    if (s == null) {
+      return NextBar(
+        above: p.step == DriverStep.finish ? 'Last stop' : 'Next stop',
+        title: placeName(end),
+        sub: 'Final destination',
+        onDirections: () => _directions(_stops.lastOrNull, end),
+      );
+    }
+    final pick = s.kind == StopKind.pickup, waiting = pick && s.who.arrived;
+    return NextBar(
+      above: waiting ? 'You’re here' : 'Next stop',
+      title: s.place,
+      sub: waiting ? 'Waiting for ${s.who.name}' : '${s.who.name} gets ${pick ? 'in' : 'out'} here',
+      waiting: waiting,
+      onDirections: () => _directions(s.at, pick ? s.who.from : s.who.to),
     );
   }
 }

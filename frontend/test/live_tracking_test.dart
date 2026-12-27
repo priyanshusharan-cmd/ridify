@@ -135,11 +135,11 @@ void main() {
       'arrivedAt': [me],
     };
     await asRider(tester, s, () async {
-      expect(find.text('Dev is here'), findsOneWidget);
+      expect(find.text('Board now'), findsOneWidget);
       await tester.tap(find.text('I’m in the car'));
       await settle(tester);
       expect(s.calls, ['board $me']);
-      expect(find.text('To Hebbal'), findsOneWidget);
+      expect(find.text('Your drop'), findsOneWidget);
       expect(find.text('I’m in the car'), findsNothing);
     });
   });
@@ -163,11 +163,11 @@ void main() {
       }
 
       await press('Start ride');
-      expect(find.text('Pick up Asha'), findsOneWidget);
+      expect(find.text('Asha Rao gets in here'), findsOneWidget);
       await press('I’ve arrived');
-      expect(find.text('Waiting for Asha'), findsOneWidget);
+      expect(find.text('Waiting for Asha Rao'), findsOneWidget);
       await press('Asha is in');
-      expect(find.text('Pick up Bala'), findsOneWidget);
+      expect(find.text('Bala gets in here'), findsOneWidget);
       await press('I’ve arrived');
       await press('Bala is in');
       await press('Drop off Bala');
@@ -178,9 +178,11 @@ void main() {
       await press('I’ve got ₹50');
       await press('Drop off Asha');
       await press('I’ve got ₹100');
-      expect(find.text('That’s everyone'), findsOneWidget);
-      expect(find.text('₹150'), findsOneWidget);
+      expect(find.text('Final destination'), findsOneWidget);
       await press('Finish ride');
+      expect(find.text('End ride and collect'), findsOneWidget);
+      expect(find.text('₹150'), findsOneWidget);
+      await press('Confirm and finish');
       await settle(tester);
       expect(find.text('Nice drive'), findsOneWidget);
       expect(s.calls, [
@@ -206,18 +208,22 @@ void main() {
       }),
     );
     await asDriver(tester, s, () async {
-      await tester.tap(find.text('Not here?'));
+      await tester.tap(find.text('Riders'));
+      await settle(tester);
+      await tester.tap(find.text('Remove'));
       await settle(tester);
       expect(find.text('Go without Asha?'), findsOneWidget);
       await tester.tap(find.text('Keep waiting'));
       await settle(tester);
       expect(s.calls, isEmpty);
-      await tester.tap(find.text('Not here?'));
+      await tester.tap(find.text('Riders'));
+      await settle(tester);
+      await tester.tap(find.text('Remove'));
       await settle(tester);
       await tester.tap(find.text('Remove Asha'));
       await settle(tester);
       expect(s.calls, ['kick a@t.in']);
-      expect(find.text('Nobody left to drive'), findsOneWidget);
+      expect(find.text('Nobody is riding along any more.'), findsOneWidget);
     });
   });
 
@@ -233,7 +239,7 @@ void main() {
       await tester.tap(find.text('I’ve arrived'));
       await settle(tester);
       expect(find.text('Car capacity reached'), findsOneWidget);
-      expect(find.text('Pick up Asha'), findsOneWidget);
+      expect(find.text('Asha gets in here'), findsOneWidget);
     });
   });
 
@@ -248,11 +254,11 @@ void main() {
       }),
     );
     await asDriver(tester, s, () async {
-      expect(find.text('Drive to Kempegowda Airport'), findsOneWidget);
+      expect(find.text('To Kempegowda Airport'), findsOneWidget);
       await tester.tap(find.text('We’re there'));
       await settle(tester);
-      expect(find.text('Finish and collect'), findsOneWidget);
-      await tester.tap(find.text('I’ve got ₹150'));
+      expect(find.text('End ride and collect'), findsOneWidget);
+      await tester.tap(find.text('Confirm and finish'));
       await settle(tester, 20);
       expect(s.calls, ['end']);
       expect(find.text('Nice drive'), findsOneWidget);

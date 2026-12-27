@@ -398,7 +398,6 @@ class _HomeScreenState extends State<HomeScreen> {
         rides: allRides,
         loaded: _loaded,
         offline: _offline,
-        isAdmin: widget.account.isAdmin,
         late: widget.late,
         shift: widget.shift,
         onRefresh: fetchRides,
@@ -431,12 +430,12 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         children: [
           Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
+            child: _TabStack(
+              at: _tab,
+              pages: {
                 for (var i = 0; i < pages.length; i++)
-                  if (_seen.contains(i)) _TabPage(on: i == _tab, solid: i != 0, child: pages[i]()),
-              ],
+                  if (_seen.contains(i)) i: pages[i](),
+              },
             ),
           ),
           Arrive(
@@ -450,57 +449,81 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// One tab. It keeps its place while hidden, and fades in when chosen.
-class _TabPage extends StatefulWidget {
-  const _TabPage({required this.on, required this.solid, required this.child});
-  final bool on, solid;
-  final Widget child;
+/// The tabs, each keeping its place while hidden.
+///
+/// A change is one page fading over the other, never both half see-through:
+/// the mountains lie behind everything and would flash up in between. Home has
+/// no background of its own, so on the way there the other page fades away.
+class _TabStack extends StatefulWidget {
+  const _TabStack({required this.at, required this.pages});
+  final int at;
+  final Map<int, Widget> pages;
 
   @override
-  State<_TabPage> createState() => _TabPageState();
+  State<_TabStack> createState() => _TabStackState();
 }
 
-class _TabPageState extends State<_TabPage> with SingleTickerProviderStateMixin {
-  late final _show = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 180),
-    value: widget.solid ? 0 : 1,
-  );
-  late final _ease = CurvedAnimation(parent: _show, curve: Curves.easeOut);
+class _TabStackState extends State<_TabStack> with SingleTickerProviderStateMixin {
+  late final AnimationController _run;
+  late final CurvedAnimation _in;
+  late final Animation<double> _out;
+
+  /// The page being left, until the change is over.
+  int? _from;
 
   @override
   void initState() {
     super.initState();
-    if (widget.on) _show.forward();
+    _run = AnimationController(vsync: this, duration: const Duration(milliseconds: 200), value: 1)
+      ..addStatusListener((s) => s.isCompleted && _from != null ? setState(() => _from = null) : null);
+    _in = CurvedAnimation(parent: _run, curve: Curves.easeOut);
+    _out = ReverseAnimation(_in);
   }
 
   @override
-  void didUpdateWidget(_TabPage old) {
+  void didUpdateWidget(_TabStack old) {
     super.didUpdateWidget(old);
-    if (widget.on && !old.on) _show.forward(from: 0);
+    if (old.at == widget.at) return;
+    _from = old.at;
+    _run.forward(from: 0);
   }
 
   @override
   void dispose() {
-    _ease.dispose();
-    _show.dispose();
+    _in.dispose();
+    _run.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Offstage(
-    offstage: !widget.on,
-    child: TickerMode(
-      enabled: widget.on,
-      child: ExcludeFocus(
-        excluding: !widget.on,
-        child: FadeTransition(
-          opacity: _ease,
-          child: widget.solid ? ColoredBox(color: context.c.bg, child: widget.child) : widget.child,
-        ),
-      ),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final at = widget.at, from = _from, top = from != null && at == 0 ? from : at;
+    // The page that fades is always the upper one
+    final order = widget.pages.keys.toList()..sort((a, b) => (a == top ? 1 : 0) - (b == top ? 1 : 0));
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final i in order)
+          Offstage(
+            key: ValueKey(i),
+            offstage: i != at && i != from,
+            child: TickerMode(
+              enabled: i == at,
+              child: IgnorePointer(
+                ignoring: i != at,
+                child: ExcludeFocus(
+                  excluding: i != at,
+                  child: FadeTransition(
+                    opacity: from == null || i != top ? const AlwaysStoppedAnimation(1) : (i == at ? _in : _out),
+                    child: i == 0 ? widget.pages[i] : ColoredBox(color: context.c.bg, child: widget.pages[i]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 class Tabs extends StatelessWidget {

@@ -81,6 +81,7 @@ class _PastCard extends StatelessWidget {
       if (leaves != null) dayLabel(leaves),
       if (leaves != null) clockLabel(leaves),
       if (p.km > 0) '${p.km.toStringAsFixed(1)} km',
+      if ((p.minutes ?? 0) > 0) lasted(p.minutes!),
     ].join(', ');
     return RCard(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
@@ -103,34 +104,7 @@ class _PastCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Semantics(
-            label: '${placeName(p.from)} to ${placeName(p.to)}',
-            excludeSemantics: true,
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    placeName(p.from),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: T.of(17, 700, color: ok ? c.ink : c.sub),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 9),
-                  child: RIcon(Ic.fwd, size: 15, color: c.sub, weight: 2.3),
-                ),
-                Flexible(
-                  child: Text(
-                    placeName(p.to),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: T.of(17, 700, color: ok ? c.ink : c.sub),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          FromTo(placeName(p.from), placeName(p.to), faint: !ok),
           const SizedBox(height: 3),
           Text(when, style: T.small.copyWith(color: c.sub)),
           const SizedBox(height: 13),
@@ -200,14 +174,12 @@ class _PastCard extends StatelessWidget {
             if (p.drove)
               for (final r in p.left) ...[
                 const Line(),
-                Opacity(
-                  opacity: .62,
-                  child: PersonRow(
-                    name: r.name,
-                    verified: r.verified,
-                    detail: 'Removed',
-                    trailing: Text('₹0', style: T.figure(23, color: c.ink)),
-                  ),
+                PersonRow(
+                  name: r.name,
+                  verified: r.verified,
+                  detail: 'Removed',
+                  detailInk: ctx.c.bad,
+                  trailing: Text('₹0', style: T.figure(23, color: ctx.c.sub)),
                 ),
               ],
             const SizedBox(height: 18),

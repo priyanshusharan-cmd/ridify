@@ -16,7 +16,6 @@ import '../ui/route_art.dart';
 import '../ui/soft_list.dart';
 import '../ui/toast.dart';
 import '../ui/tokens.dart';
-import 'done_page.dart' show Fact;
 
 /// Looking after Ridify: numbers, people, rides and IDs to check.
 class AdminPanelScreen extends StatefulWidget {
@@ -39,7 +38,9 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(kGutter, 0, kGutter, 12),
           child: Choice<int>(
+            height: 64,
             options: const {0: 'Overview', 1: 'Users', 2: 'Rides', 3: 'Verify'},
+            icons: const {0: Ic.dash, 1: Ic.users, 2: Ic.car, 3: Ic.shield},
             value: _tab,
             onChanged: _go,
           ),
@@ -66,7 +67,13 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
 
 String _date(Object? iso) {
   final t = DateTime.tryParse('$iso')?.toLocal();
-  return t == null ? '' : dayLabel(t);
+  return t == null ? '' : dayLabel(t).replaceFirst(RegExp(r'^\w{3} (?=\d)'), '');
+}
+
+/// "4 Jun 2026"
+String _dateAndYear(Object? iso) {
+  final t = DateTime.tryParse('$iso')?.toLocal();
+  return t == null ? '' : '${_date(iso)}${RegExp(r'^\d').hasMatch(_date(iso)) ? ' ${t.year}' : ''}';
 }
 
 String _moment(Object? iso) {
@@ -224,10 +231,10 @@ class _OverviewState extends State<_Overview> {
                 padding: const EdgeInsets.fromLTRB(18, 15, 10, 15),
                 child: Row(
                   children: [
-                    Expanded(child: Fact('Users', '${n(users['total'])}')),
-                    Expanded(child: Fact('Rides', '${n(rides['total'])}')),
-                    Expanded(child: Fact('Active', '${n(rides['active'])}')),
-                    Expanded(child: Fact('Done', '${n(rides['completed'])}')),
+                    Expanded(child: _Count('Users', '${n(users['total'])}')),
+                    Expanded(child: _Count('Rides', '${n(rides['total'])}')),
+                    Expanded(child: _Count('Active', '${n(rides['active'])}')),
+                    Expanded(child: _Count('Done', '${n(rides['completed'])}')),
                   ],
                 ),
               ),
@@ -271,7 +278,7 @@ class _OverviewState extends State<_Overview> {
                                     Container(
                                       width: 9,
                                       height: 9,
-                                      decoration: BoxDecoration(color: k.$3, shape: BoxShape.circle),
+                                      decoration: BoxDecoration(color: k.$3, borderRadius: BorderRadius.circular(3)),
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
@@ -318,6 +325,8 @@ class _OverviewState extends State<_Overview> {
                           name: '${u['name'] ?? 'Unknown'}',
                           verified: u['verificationStatus'] == 'verified',
                           detail: '${u['email'] ?? ''}',
+                          avatar: 40,
+                          height: 62,
                           trailing: Text(_date(u['createdAt']), style: T.small.copyWith(color: c.sub)),
                         ),
                     ],
@@ -846,6 +855,7 @@ class _UsersState extends State<_Users> {
                     'Create user',
                     icon: Ic.uplus,
                     height: 54,
+                    round: true,
                     fontSize: 16,
                     expand: false,
                     onTap: _create,
@@ -893,7 +903,7 @@ class _UserRow extends StatelessWidget {
                 children: [
                   Text(_date(u['createdAt']), style: T.small.copyWith(color: c.sub)),
                   const SizedBox(width: 9),
-                  RIcon(Ic.fwd, size: 17, color: c.sub),
+                  RIcon(Ic.right, size: 17, color: c.sub, weight: 2.2),
                 ],
               ),
       ),
@@ -1039,7 +1049,7 @@ class _UserSheetState extends State<_UserSheet> {
           ] else ...[
             _Detail(Ic.cake, 'Age', '${_u['age'] ?? ''}'.isEmpty ? 'Not set' : '${_u['age']}'),
             const Line(),
-            _Detail(Ic.cal, 'Joined', _date(_u['createdAt'])),
+            _Detail(Ic.cal, 'Joined', _dateAndYear(_u['createdAt'])),
             const Line(),
             Pressable(
               onTap: () {
@@ -1062,7 +1072,7 @@ class _UserSheetState extends State<_UserSheet> {
             }),
             const SizedBox(height: 16),
             if ('${_u['idUrl'] ?? ''}'.isNotEmpty) ...[
-              RButton('View ID', icon: Ic.image, look: Look.quiet, onTap: () => _openId(context, _u['idUrl'])),
+              RButton('View ID document', icon: Ic.image, look: Look.quiet, onTap: () => _openId(context, _u['idUrl'])),
               const SizedBox(height: 10),
             ],
             Row(
@@ -1173,7 +1183,7 @@ class _CreateSheetState extends State<_CreateSheet> {
 // ── Rides ───────────────────────────────────────────────────────────────────
 
 (String, Tone) _statusOf(String s) => switch (s) {
-  'started' => ('Started', Tone.dark),
+  'started' => ('Started', Tone.plain),
   'completed' => ('Completed', Tone.good),
   'cancelled' => ('Cancelled', Tone.bad),
   '' => ('Unknown', Tone.plain),
@@ -1315,11 +1325,10 @@ class _RidesState extends State<_Rides> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        '${placeName(r.raw['pickupLocation']?.toString() ?? '')} to ${placeName(r.raw['destination']?.toString() ?? '')}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: T.of(16, 700, color: c.ink, height: 1.25),
+                                      FromTo(
+                                        placeName(r.raw['pickupLocation']?.toString() ?? ''),
+                                        placeName(r.raw['destination']?.toString() ?? ''),
+                                        size: 16,
                                       ),
                                       Text(
                                         r.driverEmail,
@@ -1338,7 +1347,7 @@ class _RidesState extends State<_Rides> {
                                     ],
                                   ),
                                 ),
-                                RIcon(Ic.fwd, size: 17, color: c.sub),
+                                RIcon(Ic.right, size: 17, color: c.sub, weight: 2.2),
                               ],
                             ),
                           ),
@@ -1558,9 +1567,70 @@ class _ChecksState extends State<_Checks> {
     }
   }
 
+  /// Whose ID is open. The first in line until somebody picks another.
+  String? _open;
+
+  Widget _answers(BuildContext context, Map<String, dynamic> u) {
+    final c = context.c, busy = _busy.contains('${u['_id']}');
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 10),
+      child: Column(
+        children: [
+          Pressable(
+            onTap: () => _openId(context, u['idUrl']),
+            radius: Corner.control,
+            scale: .985,
+            label: 'ID document, view full size',
+            child: Container(
+              height: 160,
+              width: double.infinity,
+              decoration: BoxDecoration(color: c.soft, borderRadius: BorderRadius.circular(Corner.control)),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  RIcon(Ic.image, size: 28, color: c.sub),
+                  const SizedBox(height: 10),
+                  Text('ID document', style: T.strong.copyWith(color: c.ink)),
+                  const SizedBox(height: 2),
+                  Text('Tap to view full size', style: T.note.copyWith(color: c.sub)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: RButton(
+                  'Reject',
+                  look: Look.outline,
+                  ink: c.bad,
+                  height: 54,
+                  onTap: busy ? null : () => _answer(u, false),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: RButton(
+                  'Approve',
+                  icon: Ic.check,
+                  look: Look.good,
+                  height: 54,
+                  busy: busy,
+                  onTap: () => _answer(u, true),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final all = _waiting ?? const [];
+    final open = all.any((u) => u['_id'] == _open) ? _open : all.firstOrNull?['_id'];
     return _Page(
       loading: _waiting == null,
       error: _error,
@@ -1593,44 +1663,29 @@ class _ChecksState extends State<_Checks> {
                         key: ValueKey(u['_id']),
                         padding: const EdgeInsets.only(bottom: 12),
                         child: RCard(
-                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
                           child: Column(
                             children: [
                               PersonRow(
                                 name: '${u['name'] ?? 'Unknown'}',
                                 detail: '${u['email'] ?? ''}',
-                                trailing: const Pill('Waiting'),
+                                onTap: u['_id'] == open ? null : () => setState(() => _open = u['_id'].toString()),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Pill('Waiting'),
+                                    if (u['_id'] != open) ...[
+                                      const SizedBox(width: 10),
+                                      RIcon(Ic.down, size: 18, color: context.c.sub, weight: 2.2),
+                                    ],
+                                  ],
+                                ),
                               ),
-                              const SizedBox(height: 8),
-                              RButton(
-                                'View ID',
-                                icon: Ic.image,
-                                look: Look.quiet,
-                                height: 54,
-                                onTap: () => _openId(context, u['idUrl']),
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: RButton(
-                                      'Reject',
-                                      look: Look.outline,
-                                      height: 54,
-                                      onTap: _busy.contains('${u['_id']}') ? null : () => _answer(u, false),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: RButton(
-                                      'Approve',
-                                      icon: Ic.check,
-                                      height: 54,
-                                      busy: _busy.contains('${u['_id']}'),
-                                      onTap: () => _answer(u, true),
-                                    ),
-                                  ),
-                                ],
+                              AnimatedSize(
+                                duration: Motion.base,
+                                curve: Motion.out,
+                                alignment: Alignment.topCenter,
+                                child: u['_id'] == open ? _answers(context, u) : const SizedBox(width: double.infinity),
                               ),
                             ],
                           ),
@@ -1644,4 +1699,23 @@ class _ChecksState extends State<_Checks> {
       ],
     );
   }
+}
+
+/// A big number with what it counts under it.
+class _Count extends StatelessWidget {
+  const _Count(this.label, this.value);
+  final String label, value;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(value, style: T.figure(34, color: context.c.ink)),
+      ),
+      const SizedBox(height: 2),
+      Text(label, style: T.small.copyWith(color: context.c.sub)),
+    ],
+  );
 }

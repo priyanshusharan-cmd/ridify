@@ -131,7 +131,7 @@ class _RiderCompletingScreenState extends State<RiderCompletingScreen> {
                 Row(
                   children: [
                     if (me.distance > 0) Expanded(child: Fact('Distance', '${me.distance.toStringAsFixed(1)} km')),
-                    if (took != null) Expanded(child: Fact('Time', lasted(took))),
+                    if ((took ?? 0) > 0) Expanded(child: Fact('Time', lasted(took!))),
                   ],
                 ),
               ],

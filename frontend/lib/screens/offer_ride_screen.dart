@@ -17,6 +17,7 @@ import '../ui/route_art.dart';
 import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import '../ui/trip_form.dart';
+import '../ui/when_sheet.dart';
 import 'map_picker_screen.dart';
 import 'place_search_screen.dart';
 
@@ -103,8 +104,8 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
     if (p != null && mounted) _changed(() => from ? _from = p : _to = p);
   }
 
-  Future<void> _when() async {
-    final l = await askWhen(context, _leave);
+  Future<void> _when({bool clock = true}) async {
+    final l = await askWhen(context, _leave, clock: clock);
     if (l != null && mounted) setState(() => _leave = l.at);
   }
 
@@ -188,114 +189,132 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
     return Scaffold(
       body: Column(
         children: [
-          const TopBar(title: 'Offer a ride'),
+          TopBar(title: 'Offer a ride', sub: _km > 0 ? '${_km.toStringAsFixed(1)} km by road' : null),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(kGutter, 0, kGutter, 12),
-              children: [
-                SizedBox(
-                  height: _Turning.height,
-                  child: AnimatedSwitcher(
-                    duration: Motion.base,
-                    switchInCurve: Motion.out,
-                    switchOutCurve: Curves.easeIn,
-                    child: _Turning(_vehicle.toLowerCase(), key: ValueKey(_vehicle)),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Choice<String>(
-                  options: const {'Bike': 'Bike', 'Sedan': 'Sedan', 'SUV': 'SUV'},
-                  value: _vehicle,
-                  onChanged: (v) => setState(() {
-                    _vehicle = v;
-                    _seats = _seats.clamp(1, _most);
-                  }),
-                ),
-                const SizedBox(height: 12),
-                RouteCard(
-                  from: _from,
-                  to: _to,
-                  onFrom: () => _ask(from: true),
-                  onTo: () => _ask(from: false),
-                  onFromMap: () => _ask(from: true, map: true),
-                  onToMap: () => _ask(from: false, map: true),
-                  onSwap: () => _changed(() {
-                    final from = _from;
-                    _from = _to;
-                    _to = from;
-                  }),
-                ),
-                AnimatedSize(
-                  duration: Motion.base,
-                  curve: Motion.out,
-                  alignment: Alignment.topCenter,
-                  child: _km <= 0
-                      ? const SizedBox(width: double.infinity, height: 12)
-                      : Padding(
-                          padding: const EdgeInsets.fromLTRB(6, 8, 6, 10),
-                          child: Text('${_km.toStringAsFixed(1)} km by road', style: T.note.copyWith(color: c.sub)),
-                        ),
-                ),
-                WhenRow(leave: _leave, onTap: _when),
-                const SizedBox(height: 12),
-                IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final (i, k)
-                          in (FeatureFlags.showFlexibleRouteOptions ? RouteKind.values : [RouteKind.nonstop])
-                              .indexed) ...[
-                        if (i > 0) const SizedBox(width: 10),
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: kGutter),
+                  // The vehicle takes the room the rest leaves, so the seats and the
+                  // price are on screen without scrolling
+                  sliver: SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Column(
+                      children: [
                         Expanded(
-                          child: _RouteTile(k, on: _route == k, onTap: () => setState(() => _route = k)),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 88),
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: Center(
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(maxHeight: 170),
+                                      child: AnimatedSwitcher(
+                                        duration: Motion.base,
+                                        switchInCurve: Motion.out,
+                                        switchOutCurve: Curves.easeIn,
+                                        child: _Turning(_vehicle.toLowerCase(), key: ValueKey(_vehicle)),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
+                        const SizedBox(height: 10),
+                        Choice<String>(
+                          height: 46,
+                          options: const {'Bike': 'Bike', 'Sedan': 'Sedan', 'SUV': 'SUV'},
+                          value: _vehicle,
+                          onChanged: (v) => setState(() {
+                            _vehicle = v;
+                            _seats = _seats.clamp(1, _most);
+                          }),
+                        ),
+                        const SizedBox(height: 10),
+                        RouteCard(
+                          rowHeight: 62,
+                          from: _from,
+                          to: _to,
+                          onFrom: () => _ask(from: true),
+                          onTo: () => _ask(from: false),
+                          onFromMap: () => _ask(from: true, map: true),
+                          onToMap: () => _ask(from: false, map: true),
+                          onSwap: () => _changed(() {
+                            final from = _from;
+                            _from = _to;
+                            _to = from;
+                          }),
+                        ),
+                        const SizedBox(height: 10),
+                        WhenRow(leave: _leave, onDate: () => _when(clock: false), onTime: _when),
+                        const SizedBox(height: 10),
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final (i, k)
+                                  in (FeatureFlags.showFlexibleRouteOptions ? RouteKind.values : [RouteKind.nonstop])
+                                      .indexed) ...[
+                                if (i > 0) const SizedBox(width: 10),
+                                Expanded(
+                                  child: _RouteTile(k, on: _route == k, onTap: () => setState(() => _route = k)),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        RCard(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 14, 0),
+                          child: Column(
+                            children: [
+                              _Amount(
+                                title: 'Empty seats',
+                                below: Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Seats(filled: _seats, total: _most, size: 15),
+                                ),
+                                child: Stepper2(
+                                  value: '$_seats',
+                                  onLess: _seats > 1 ? () => setState(() => _seats--) : null,
+                                  onMore: _seats < _most ? () => setState(() => _seats++) : null,
+                                ),
+                              ),
+                              const Line(),
+                              _Amount(
+                                title: 'Price per seat',
+                                below: Text(
+                                  _price == 0
+                                      ? 'What each rider pays'
+                                      : _seats == 1
+                                      ? '${rupees(all)} for one rider'
+                                      : '${rupees(all)} if all $_seats fill',
+                                  style: T.small.copyWith(color: c.sub),
+                                ),
+                                child: Stepper2(
+                                  name: 'rupees',
+                                  width: 76,
+                                  faint: _price == 0,
+                                  value: rupees(_price),
+                                  onValue: _typePrice,
+                                  onLess: _price > 0
+                                      ? () => setState(() => _price = (_price - 10).clamp(0, kMaxPriceRupees))
+                                      : null,
+                                  onMore: _price < kMaxPriceRupees
+                                      ? () => setState(() => _price = (_price + 10).clamp(0, kMaxPriceRupees))
+                                      : null,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        // Inside, not around: a sliver that fills the rest doesn't count its padding
+                        const SizedBox(height: 18),
                       ],
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                RCard(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 14, 0),
-                  child: Column(
-                    children: [
-                      _Amount(
-                        title: 'Empty seats',
-                        below: Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Seats(filled: _seats, total: _most, size: 15),
-                        ),
-                        child: Stepper2(
-                          value: '$_seats',
-                          onLess: _seats > 1 ? () => setState(() => _seats--) : null,
-                          onMore: _seats < _most ? () => setState(() => _seats++) : null,
-                        ),
-                      ),
-                      const Line(),
-                      _Amount(
-                        title: 'Price per seat',
-                        below: Text(
-                          _price == 0
-                              ? 'What each rider pays'
-                              : _seats == 1
-                              ? '${rupees(all)} for one rider'
-                              : '${rupees(all)} if all $_seats fill',
-                          style: T.small.copyWith(color: c.sub),
-                        ),
-                        child: Stepper2(
-                          name: 'rupees',
-                          width: 76,
-                          faint: _price == 0,
-                          value: rupees(_price),
-                          onValue: _typePrice,
-                          onLess: _price > 0
-                              ? () => setState(() => _price = (_price - 10).clamp(0, kMaxPriceRupees))
-                              : null,
-                          onMore: _price < kMaxPriceRupees
-                              ? () => setState(() => _price = (_price + 10).clamp(0, kMaxPriceRupees))
-                              : null,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ],
@@ -310,12 +329,12 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
   }
 }
 
-/// The chosen vehicle turns once to show itself, then stands still.
+/// The chosen vehicle turns once to show itself, then stands still. Dragging it
+/// sideways turns it by hand.
 class _Turning extends StatefulWidget {
   const _Turning(this.name, {super.key});
   final String name;
 
-  static const height = 138.0;
   @override
   State<_Turning> createState() => _TurningState();
 }
@@ -323,27 +342,37 @@ class _Turning extends StatefulWidget {
 class _TurningState extends State<_Turning> {
   final _film = GlobalKey<LoopFilmState>();
 
+  /// How far a finger goes for one full turn, so the near side stays under it.
+  static const _round = 760.0;
+
   // Where the vehicle starts and ends in its film, so all three fill the space
   static const _room = {'sedan': (.26, .93), 'suv': (.16, .92), 'bike': (.075, 1.0)};
 
   @override
   Widget build(BuildContext context) {
     final (a, b) = _room[widget.name]!;
-    final h = _Turning.height / (b - a), w = h * 1080 / 666;
+    const w = 1080 / 3, h = 666 / 3;
     return GestureDetector(
       onTap: () => _film.currentState?.again(),
-      child: LayoutBuilder(
-        builder: (context, box) => Stack(
-          clipBehavior: Clip.hardEdge,
-          children: [
-            Positioned(
-              left: (box.maxWidth - w) / 2,
-              top: -a * h,
-              width: w,
-              height: h,
-              child: LoopFilm(widget.name, key: _film, ratio: 1080 / 666, once: true, label: widget.name),
-            ),
-          ],
+      onHorizontalDragStart: (_) => _film.currentState?.grab(),
+      onHorizontalDragUpdate: (d) => _film.currentState?.turn(d.delta.dx / _round),
+      onHorizontalDragEnd: (d) => _film.currentState?.letGo(d.velocity.pixelsPerSecond.dx / _round),
+      child: FittedBox(
+        child: SizedBox(
+          width: w,
+          height: h * (b - a),
+          child: Stack(
+            clipBehavior: Clip.hardEdge,
+            children: [
+              Positioned(
+                left: 0,
+                top: -a * h,
+                width: w,
+                height: h,
+                child: LoopFilm(widget.name, key: _film, ratio: 1080 / 666, once: true, label: widget.name),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -366,11 +395,12 @@ class _RouteTile extends StatelessWidget {
         onTap();
       },
       selected: on,
+      label: '${kind.title}. ${kind.short}',
       radius: Corner.card,
       child: AnimatedContainer(
         duration: Motion.fast,
         curve: Motion.out,
-        padding: const EdgeInsets.fromLTRB(8, 15, 8, 12),
+        padding: const EdgeInsets.fromLTRB(8, 13, 8, 10),
         decoration: BoxDecoration(
           color: on ? c.accent : c.bg,
           borderRadius: BorderRadius.circular(Corner.card),
@@ -378,13 +408,13 @@ class _RouteTile extends StatelessWidget {
         ),
         child: Column(
           children: [
-            RouteArt(kind, color: ink, width: 56),
-            const SizedBox(height: 10),
+            RouteArt(kind, color: ink, width: 54),
+            const SizedBox(height: 7),
             FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(kind.title, style: T.of(15.5, 700, color: ink, height: 1.2)),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 3),
             Text(
               kind.short,
               textAlign: TextAlign.center,
@@ -404,7 +434,7 @@ class _Amount extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: 72),
+    constraints: const BoxConstraints(minHeight: 60),
     child: Row(
       children: [
         Expanded(
@@ -433,9 +463,12 @@ class _PriceSheet extends StatefulWidget {
 class _PriceSheetState extends State<_PriceSheet> {
   late final _text = TextEditingController(text: widget.now == 0 ? '' : '${widget.now}');
 
+  final _focus = FocusNode();
+
   @override
   void dispose() {
     _text.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -451,26 +484,43 @@ class _PriceSheetState extends State<_PriceSheet> {
       children: [
         Text('Price per seat', style: T.heading.copyWith(color: c.ink)),
         const SizedBox(height: 4),
-        Text('For the whole trip. Riders going part of the way pay less.', style: T.note.copyWith(color: c.sub)),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 18),
-          child: TextField(
-            controller: _text,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            textAlign: TextAlign.center,
-            maxLength: 6,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (_) => _set(),
-            style: T.figure(56, color: c.ink),
-            decoration: InputDecoration(
-              border: InputBorder.none,
-              counterText: '',
-              prefixText: '₹',
-              prefixStyle: T.figure(56, color: c.ink),
-              hintText: '0',
-              hintStyle: T.figure(56, color: c.lineStrong),
+        Text('Riders going only part of the way pay less.', style: T.note.copyWith(color: c.sub)),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _focus.requestFocus,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            // The sign stays next to the number, and both stay in the middle
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text('₹', style: T.figure(56, color: _text.text.isEmpty ? c.lineStrong : c.ink)),
+                const SizedBox(width: 3),
+                Flexible(
+                  child: IntrinsicWidth(
+                    child: TextField(
+                      controller: _text,
+                      focusNode: _focus,
+                      autofocus: true,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: (_) => _set(),
+                      style: T.figure(56, color: c.ink),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        isCollapsed: true,
+                        counterText: '',
+                        hintText: '0',
+                        hintStyle: T.figure(56, color: c.lineStrong),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

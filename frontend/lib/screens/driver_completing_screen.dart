@@ -61,7 +61,6 @@ class _DriverCompletingScreenState extends State<DriverCompletingScreen> {
     final rode = r.riders.where((p) => p.boarded && !kicked.contains(p.email)).toList();
     final earned = rode.fold(0, (n, p) => n + p.fare);
     final km = r.distance > 0 ? ', ${r.distance.toStringAsFixed(1)} km' : '';
-    final took = minutesBetween(r.raw['startedAt'], r.raw['completedAt']);
     final rides = (_stats?['totalRides'] as num?)?.toInt() ?? 0;
 
     return DonePage(
@@ -95,15 +94,21 @@ class _DriverCompletingScreenState extends State<DriverCompletingScreen> {
             ],
           ),
         ),
-        if (rides > 0 || took != null)
+        if (rides > 0)
           RCard(
             padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (took != null) Expanded(child: Fact('This ride', lasted(took))),
-                if (rides > 0) Expanded(child: Fact('Rides driven', '$rides')),
-                if (rides > 0)
-                  Expanded(child: Fact('In total', '${(_stats?['totalDistanceKm'] as num?)?.round() ?? 0} km')),
+                Text('Your driving so far', style: T.strong.copyWith(color: c.ink)),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(child: Fact('Rides', '$rides')),
+                    Expanded(child: Fact('Time', lasted((_stats?['totalOnlineTimeMins'] as num?)?.toInt() ?? 0))),
+                    Expanded(child: Fact('Distance', '${(_stats?['totalDistanceKm'] as num?)?.round() ?? 0} km')),
+                  ],
+                ),
               ],
             ),
           ),

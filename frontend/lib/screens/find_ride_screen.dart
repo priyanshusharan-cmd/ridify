@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../core/place.dart';
@@ -11,6 +12,7 @@ import '../ui/pieces.dart';
 import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import '../ui/trip_form.dart';
+import '../ui/when_sheet.dart';
 import 'map_picker_screen.dart';
 import 'place_search_screen.dart';
 import 'results_screen.dart';
@@ -74,8 +76,8 @@ class _FindRideScreenState extends State<FindRideScreen> {
     setState(() => from ? _from = p : _to = p);
   }
 
-  Future<void> _when() async {
-    final l = await askWhen(context, _leave);
+  Future<void> _when({bool clock = true}) async {
+    final l = await askWhen(context, _leave, clock: clock);
     if (l != null && mounted) setState(() => _leave = l.at);
   }
 
@@ -129,7 +131,7 @@ class _FindRideScreenState extends State<FindRideScreen> {
                   }),
                 ),
                 const SizedBox(height: 12),
-                WhenRow(leave: _leave, onTap: _when),
+                WhenRow(leave: _leave, onDate: () => _when(clock: false), onTime: _when),
                 const SizedBox(height: 12),
                 RCard(
                   padding: const EdgeInsets.fromLTRB(16, 11, 14, 11),
@@ -153,7 +155,7 @@ class _FindRideScreenState extends State<FindRideScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                _Walk(from: _from?.at, metres: _walk, onChanged: (v) => setState(() => _walk = v)),
+                _Walk(from: _from?.at, metres: _walk, onChanged: (v) => _walk = v),
               ],
             ),
           ),
@@ -178,30 +180,73 @@ class _Walk extends StatefulWidget {
 class _WalkState extends State<_Walk> with TickerProviderStateMixin, MapGlide {
   static const _height = 158.0;
 
+  /// Follows the finger without steps. Letting go settles on whole hundreds.
+  late final _metres = ValueNotifier(widget.metres);
+  late final AnimationController _settle;
+  double _s0 = 0, _s1 = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _settle = AnimationController(vsync: this, duration: Motion.fast)
+      ..addListener(() => _show(_s0 + (_s1 - _s0) * Motion.out.transform(_settle.value)));
+  }
+
+  @override
+  void dispose() {
+    _settle.dispose();
+    _metres.dispose();
+    super.dispose();
+  }
+
+  static double _round(double metres) => (metres / 100).round() * 100;
+
   /// The circle grows a little on screen while the map zooms out around it.
-  static double _zoomFor(double metres, double latitude) {
-    final shown = 34 + 34 * (metres / 2000); // points on screen
-    return math.log(156543.034 * math.cos(latitude * math.pi / 180) * shown / metres) / math.ln2;
+  static double _radius(double metres) => 38 + 38 * math.pow(metres / 2000, .4).toDouble();
+
+  static double _zoomFor(double metres, double latitude) =>
+      math.log(156543.034 * math.cos(latitude * math.pi / 180) * _radius(metres) / metres) / math.ln2;
+
+  /// Moves only the map and the circle; the page around them stays as it is.
+  void _show(double metres) {
+    if (_round(metres) != _round(_metres.value)) {
+      if (!_settle.isAnimating) HapticFeedback.selectionClick();
+      widget.onChanged(_round(metres));
+    }
+    _metres.value = metres;
+    final at = widget.from;
+    if (at == null) return;
+    stopGlide();
+    try {
+      map.move(at, _zoomFor(metres, at.latitude));
+    } catch (_) {
+      // The map isn't on screen yet and will open at this size
+    }
+  }
+
+  void _drag(double metres) {
+    _settle.stop();
+    _show(metres);
+  }
+
+  void _release(double metres) {
+    _s0 = metres;
+    _s1 = _round(metres);
+    if (Motion.calm(context)) return _show(_s1);
+    _settle.forward(from: 0);
   }
 
   @override
   void didUpdateWidget(_Walk old) {
     super.didUpdateWidget(old);
     final at = widget.from;
-    if (at == null || old.from == null) return;
-    if (old.from != at) {
-      glideTo(at, zoom: _zoomFor(widget.metres, at.latitude));
-    } else if (old.metres != widget.metres) {
-      stopGlide();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) glideTo(at, zoom: _zoomFor(widget.metres, at.latitude), duration: Motion.fast);
-      });
-    }
+    if (at == null || old.from == null || old.from == at) return;
+    glideTo(at, zoom: _zoomFor(_metres.value, at.latitude));
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = context.c, at = widget.from, km = widget.metres / 1000;
+    final c = context.c, at = widget.from;
     return RCard(
       padding: EdgeInsets.zero,
       child: ClipRRect(
@@ -226,30 +271,18 @@ class _WalkState extends State<_Walk> with TickerProviderStateMixin, MapGlide {
                                   mapController: map,
                                   options: MapOptions(
                                     initialCenter: at,
-                                    initialZoom: _zoomFor(widget.metres, at.latitude),
+                                    initialZoom: _zoomFor(_metres.value, at.latitude),
                                     backgroundColor: MapTiles.blank,
                                     backgroundGridOptions: null,
                                     interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
                                   ),
-                                  children: [
-                                    const MapTiles(),
-                                    CircleLayer(
-                                      circles: [
-                                        CircleMarker(
-                                          point: at,
-                                          radius: widget.metres,
-                                          useRadiusInMeter: true,
-                                          color: const Color(0x24000000),
-                                          borderColor: Colors.black,
-                                          borderStrokeWidth: 2,
-                                        ),
-                                      ],
-                                    ),
-                                    MarkerLayer(markers: [spotMarker(at, start: true)]),
-                                  ],
+                                  children: const [MapTiles()],
                                 ),
                               ),
                             ),
+                          ),
+                          Positioned.fill(
+                            child: IgnorePointer(child: CustomPaint(painter: _CirclePainter(_metres))),
                           ),
                           const Positioned(right: 6, bottom: 0, child: MapCredit()),
                         ],
@@ -263,9 +296,14 @@ class _WalkState extends State<_Walk> with TickerProviderStateMixin, MapGlide {
                   Expanded(
                     child: Text('Walk to pickup', style: T.strong.copyWith(color: c.ink)),
                   ),
-                  Text(
-                    km < 1 ? 'Up to ${widget.metres.round()} m' : 'Up to ${km.toStringAsFixed(1)} km',
-                    style: T.of(16, 700, color: c.ink, figures: true),
+                  ValueListenableBuilder(
+                    valueListenable: _metres,
+                    builder: (context, v, _) => Text(
+                      _round(v) < 1000
+                          ? 'Up to ${_round(v).round()} m'
+                          : 'Up to ${(_round(v) / 1000).toStringAsFixed(1)} km',
+                      style: T.of(16, 700, color: c.ink, figures: true),
+                    ),
                   ),
                 ],
               ),
@@ -281,17 +319,20 @@ class _WalkState extends State<_Walk> with TickerProviderStateMixin, MapGlide {
                 thumbColor: c.ink,
                 thumbShape: const _RingThumb(),
                 trackShape: const RoundedRectSliderTrackShape(),
-                padding: const EdgeInsets.symmetric(horizontal: 26),
+                padding: const EdgeInsets.symmetric(horizontal: 17),
               ),
               child: SizedBox(
                 height: 54,
-                child: Slider(
-                  value: widget.metres,
-                  min: 100,
-                  max: 2000,
-                  divisions: 19,
-                  semanticFormatterCallback: (v) => 'Up to ${v.round()} metres',
-                  onChanged: widget.onChanged,
+                child: ValueListenableBuilder(
+                  valueListenable: _metres,
+                  builder: (context, v, _) => Slider(
+                    value: v,
+                    min: 100,
+                    max: 2000,
+                    semanticFormatterCallback: (v) => 'Up to ${_round(v).round()} metres',
+                    onChanged: _drag,
+                    onChangeEnd: _release,
+                  ),
                 ),
               ),
             ),
@@ -300,6 +341,32 @@ class _WalkState extends State<_Walk> with TickerProviderStateMixin, MapGlide {
       ),
     );
   }
+}
+
+/// The walking circle around the pickup, in the middle of the little map.
+class _CirclePainter extends CustomPainter {
+  _CirclePainter(this.metres) : super(repaint: metres);
+  final ValueNotifier<double> metres;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final o = size.center(Offset.zero), r = _WalkState._radius(metres.value);
+    canvas.drawCircle(o, r, Paint()..color = const Color(0x24000000));
+    canvas.drawCircle(
+      o,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    canvas.save();
+    canvas.translate(o.dx - 12, o.dy - 12);
+    const SpotPainter(true).paint(canvas, const Size.square(24));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_CirclePainter old) => old.metres != metres;
 }
 
 class _RingThumb extends SliderComponentShape {

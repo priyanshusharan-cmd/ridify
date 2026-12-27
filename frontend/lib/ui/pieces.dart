@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/ride_view.dart';
 import '../core/utils.dart';
 import 'controls.dart';
 import 'icons.dart';
@@ -200,9 +201,11 @@ class PersonRow extends StatelessWidget {
     this.onTap,
     this.avatar = 46,
     this.height = 70,
+    this.detailInk,
   });
   final String name;
   final String? detail;
+  final Color? detailInk;
   final bool verified;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -229,7 +232,7 @@ class PersonRow extends StatelessWidget {
                     detail!,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: T.note.copyWith(color: context.c.sub),
+                    style: T.note.copyWith(color: detailInk ?? context.c.sub),
                   ),
               ],
             ),
@@ -239,6 +242,40 @@ class PersonRow extends StatelessWidget {
       ),
     );
     return onTap == null ? row : Pressable(onTap: onTap, scale: .985, child: row);
+  }
+}
+
+/// "Connaught Place → Cyber City", each end cut short rather than one of them lost.
+class FromTo extends StatelessWidget {
+  const FromTo(this.from, this.to, {super.key, this.size = 17, this.faint = false});
+  final String from, to;
+  final double size;
+  final bool faint;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c, style = T.of(size, 700, color: faint ? c.sub : c.ink, height: 1.25);
+    return Semantics(
+      label: '$from to $to',
+      excludeSemantics: true,
+      child: Row(
+        children: [
+          // Room goes by length, so a short name never costs a long one its letters
+          Flexible(
+            flex: from.length + 1,
+            child: Text(from, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+          ),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: size * .5),
+            child: RIcon(Ic.fwd, size: size - 2, color: c.sub, weight: 2.3),
+          ),
+          Flexible(
+            flex: to.length + 1,
+            child: Text(to, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -375,6 +412,35 @@ class _TripPainter extends CustomPainter {
   bool shouldRepaint(_TripPainter old) => old.top != top || old.bottom != bottom || old.ink != ink;
 }
 
+/// "4:00 PM", big, with the day behind it if that isn't today. With [today]
+/// the day is always said.
+class BigTime extends StatelessWidget {
+  const BigTime(this.at, {super.key, this.today = false});
+  final DateTime? at;
+  final bool today;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c, t = at, clock = t == null ? const ['Now', ''] : clockLabel(t).split(' ');
+    final label = t == null ? 'Today' : dayLabel(t);
+    final day = label == 'Today' && !today ? '' : (label.startsWith('To') || label == 'Yesterday' ? label.toLowerCase() : label);
+    return Text.rich(
+      TextSpan(
+        text: clock[0],
+        style: T.figure(30, color: c.ink),
+        children: [
+          TextSpan(
+            text: ' ${[clock[1], day].where((x) => x.isNotEmpty).join(' ')}',
+            style: T.of(16, 650, color: c.sub),
+          ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
 /// Little seats, filled when taken.
 class Seats extends StatelessWidget {
   const Seats({super.key, required this.filled, required this.total, this.size = 16});
@@ -397,8 +463,8 @@ class Seats extends StatelessWidget {
               height: size * 1.12,
               decoration: BoxDecoration(
                 color: i < filled ? context.c.ink : context.c.bg,
-                border: Border.all(color: i < filled ? context.c.ink : context.c.lineStrong, width: 2),
-                borderRadius: BorderRadius.vertical(top: Radius.circular(size * .34), bottom: const Radius.circular(4)),
+                border: Border.all(color: i < filled ? context.c.ink : context.c.sub, width: 2),
+                borderRadius: BorderRadius.circular(size * .34),
               ),
             ),
           ),
@@ -413,6 +479,7 @@ class TopBar extends StatelessWidget {
     super.key,
     required this.title,
     this.sub,
+    this.subLines = 1,
     this.trailing,
     this.onBack,
     this.back = true,
@@ -420,6 +487,7 @@ class TopBar extends StatelessWidget {
   });
   final String title;
   final String? sub;
+  final int subLines;
   final Widget? trailing;
   final VoidCallback? onBack;
   final bool back;
@@ -459,7 +527,7 @@ class TopBar extends StatelessWidget {
                   if (sub != null)
                     Text(
                       sub!,
-                      maxLines: 1,
+                      maxLines: subLines,
                       overflow: TextOverflow.ellipsis,
                       style: T.small.copyWith(color: c.sub),
                     ),

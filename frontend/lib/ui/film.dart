@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:video_player/video_player.dart';
+import '../core/power.dart';
 import 'motion.dart';
 
 /// What the car on the mountain road is doing.
@@ -13,24 +14,37 @@ enum Drive { loading, driving, braking, resting, leaving, still }
 /// One film for all of them, so moving between those screens never cuts.
 /// It is made of two shots:
 ///  * the drive, eight seconds that repeat without a seam
-///  * the stop: the car brakes, stands still, and pulls away again
+///  * the stops, one for every second of that road: the car pulls away, is at
+///    full speed for a blink, and brakes to a stand at the next one
 ///
-/// The stop was filmed as real slowing down, sixty pictures a second with the
-/// blur fading out, so the car looks sharp when it comes to rest. Both shots
-/// share half a second of the same road at each end. That is where one takes
-/// over from the other.
+/// Braking was filmed as real slowing down, sixty pictures a second with the
+/// blur fading out, so the car looks sharp when it stands. In that blink at
+/// full speed both shots show the same, and there the film decides: the answer
+/// is in, so stop, or keep driving until it is.
 class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   MountainFilm._() {
     WidgetsBinding.instance.addObserver(this);
+    PowerSaving.instance.addListener(_saveOrPlay);
   }
 
   static final MountainFilm instance = MountainFilm._();
 
   static const _loop = 8.0; // seconds in one round of the drive
-  static const _brakeAt = 4.7; // where in the round the stop can take over
-  static const _stand = 2.35; // the stop: the car stands still from here
-  static const _away = 4.2; // the stop: back at full speed from here
-  static const _joinAt = 6.8; // the matching place in the round
+
+  /// The road from one stop to the next, in seconds of the second film.
+  static const _legs = 8, _leg = 2.1, _still = .2, _full = 1.1;
+
+  /// Where in the round of the drive leg [i] reaches full speed.
+  static double _road(int i) => i + .55;
+
+  /// How long before full speed the other film starts, out of sight.
+  static const _lead = .42;
+
+  /// The leg the car is on, or will take next.
+  int _at = 0;
+
+  /// The leg it should brake on, once somebody asked for a rest.
+  int? _aim;
 
   VideoPlayerController? _drive;
   VideoPlayerController? _stop;
@@ -42,6 +56,7 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   int _busy = 0;
   bool _hidden = false;
   bool _asleep = false;
+  bool _typing = false;
   bool _calm = false;
   Future<void>? _loading;
   Ticker? _ticker;
@@ -51,16 +66,19 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   VideoPlayerController? get stop => _stop;
   bool get showStop => _showStop;
 
+  /// Nobody is looking at the car, so it shouldn't cost any battery.
+  bool get _off => _hidden || _asleep || _typing;
+
   /// Loads both shots. Safe to call again and again.
   Future<void> load({bool calm = false}) => _loading ??= _load(calm);
 
   Future<void> _load(bool calm) async {
     _calm = calm;
-    if (calm) return _become(Drive.still);
+    if (calm || await PowerSaving.instance.ask()) return _become(Drive.still);
     final options = VideoPlayerOptions(mixWithOthers: true); // never stops someone's music
     try {
       final drive = VideoPlayerController.asset('assets/film/drive.mp4', videoPlayerOptions: options);
-      final stop = VideoPlayerController.asset('assets/film/pause.mp4', videoPlayerOptions: options);
+      final stop = VideoPlayerController.asset('assets/film/stops.mp4', videoPlayerOptions: options);
       await drive.initialize().timeout(const Duration(seconds: 8));
       await Future.wait([drive.setVolume(0), drive.setLooping(true)]);
       _drive = drive;
@@ -76,6 +94,26 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Low Power Mode went on or off while the app is open.
+  void _saveOrPlay() {
+    if (_calm || _state == Drive.loading) return;
+    if (PowerSaving.instance.value) {
+      _ticker?.stop();
+      _drive?.pause();
+      _stop?.pause();
+      _become(Drive.still);
+    } else if (_drive == null) {
+      _loading = null;
+      load();
+    } else {
+      _showStop = false;
+      _aim = null;
+      _become(Drive.driving);
+      _play(_drive!);
+      _follow();
+    }
+  }
+
   void _become(Drive next) {
     if (_state == next) return;
     _state = next;
@@ -83,7 +121,7 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _play(VideoPlayerController v) async {
-    if (!_hidden && !_asleep) await v.play();
+    if (!_off) await v.play();
   }
 
   /// Let the car come to a stop at the next good place, and stay there.
@@ -118,6 +156,13 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
     _wakeOrSleep();
   }
 
+  /// The keyboard is open: the scene holds still while someone types.
+  set typing(bool value) {
+    if (_typing == value) return;
+    _typing = value;
+    _wakeOrSleep();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final asleep = state != AppLifecycleState.resumed && state != AppLifecycleState.inactive;
@@ -127,8 +172,8 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _wakeOrSleep() {
-    if (_calm || _drive == null) return;
-    if (_hidden || _asleep) {
+    if (_drive == null || _state == Drive.still) return;
+    if (_off) {
       _ticker?.stop();
       _drive!.pause();
       _stop?.pause();
@@ -149,14 +194,30 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
     if (_state == Drive.resting && _stop != null) {
       _become(Drive.leaving);
       _play(_stop!);
+      // The drive waits where it would take over, in case the answer is slow
+      unawaited(_drive!.seekTo(_ms(_loop + _road(_at) - _lead)));
     }
     _follow();
   }
 
+  static Duration _ms(double seconds) => Duration(milliseconds: (seconds * 1000).round());
+
+  /// The next leg there is still time to get ready for.
+  int _nextLeg(double at) {
+    var best = 0, soonest = double.infinity;
+    for (var i = 0; i < _legs; i++) {
+      final ahead = (_road(i) - _lead - at - .16) % _loop;
+      if (ahead < soonest) (soonest, best) = (ahead, i);
+    }
+    return best;
+  }
+
+  bool get _goOn => _busy > 0 || !_wantRest;
+
   /// Watches the film picture by picture, only while there is something to
   /// watch for.
   void _follow() {
-    if (_calm || _drive == null || _stop == null || _hidden || _asleep) return;
+    if (_drive == null || _stop == null || _state == Drive.still || _off) return;
     final needed =
         _state == Drive.braking || _state == Drive.leaving || (_state == Drive.driving && _wantRest && _busy == 0);
     _ticker ??= Ticker((_) => _look());
@@ -173,22 +234,37 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
     try {
       switch (_state) {
         case Drive.driving:
-          final at = await _at(_drive!) % _loop;
-          if (_wantRest && _busy == 0 && at >= _brakeAt - .05 && at < _brakeAt + .12) {
-            await _join(from: _drive!, to: _stop!, gap: _brakeAt, showStop: true, next: Drive.braking);
+          if (!_wantRest || _busy > 0) {
+            _aim = null;
+            return;
+          }
+          final at = await _time(_drive!) % _loop;
+          if (_aim == null) {
+            _aim = _nextLeg(at);
+            await _stop!.seekTo(_ms(_aim! * _leg + _full - _lead));
+            return;
+          }
+          final past = (at - (_road(_aim!) - _lead) + _loop / 2) % _loop - _loop / 2;
+          if (past >= -.01 && past < .1) {
+            _at = _aim!;
+            _aim = null;
+            await _join(toStop: true);
+          } else if (past >= .1 && past < 2) {
+            _aim = null; // missed it, take the next one
           }
         case Drive.braking:
-          if (await _at(_stop!) >= _stand) {
+          final end = (_at + 1) * _leg;
+          if (await _time(_stop!) >= end + (_at == _legs - 1 ? -.02 : .05)) {
             await _stop!.pause();
+            _at = (_at + 1) % _legs;
+            // The film stands still a little longer. Skipping that now, unseen,
+            // lets the car pull away the moment somebody asks.
+            await _stop!.seekTo(_ms(_at * _leg + _still - .03));
             _become(Drive.resting);
-            if (_busy > 0 || !_wantRest) _pullAway();
+            if (_goOn) _pullAway();
           }
         case Drive.leaving:
-          final at = await _at(_stop!);
-          if (at >= _away - .05) {
-            await _join(from: _stop!, to: _drive!, gap: _away - _joinAt, showStop: false, next: Drive.driving);
-            unawaited(_stop!.seekTo(Duration.zero));
-          }
+          if (await _time(_stop!) >= _at * _leg + _full - _lead) await _join(toStop: false);
         default:
           break;
       }
@@ -200,52 +276,49 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  static Future<double> _at(VideoPlayerController v) async => (await v.position ?? Duration.zero).inMicroseconds / 1e6;
+  static Future<double> _time(VideoPlayerController v) async => (await v.position ?? Duration.zero).inMicroseconds / 1e6;
 
-  /// Hands over from one shot to the other while both show the same road.
+  /// Hands over from one shot to the other at the blink where both show the
+  /// same road.
   ///
-  /// The second shot starts out of sight. Once it runs, the two are compared
-  /// and it is hurried or held for a moment until they match to within a
-  /// picture. Only then is it shown.
-  Future<void> _join({
-    required VideoPlayerController from,
-    required VideoPlayerController to,
-    required double gap,
-    required bool showStop,
-    required Drive next,
-  }) async {
+  /// The second shot starts early and out of sight. Once it runs, the two are
+  /// compared and it is hurried or held for a moment until they match to within
+  /// a picture. Then it waits for the right moment. Pulling away, it may turn
+  /// out by then that the answer is in: the car simply brakes instead.
+  Future<void> _join({required bool toStop}) async {
     _joining = true;
+    final from = toStop ? _drive! : _stop!, to = toStop ? _stop! : _drive!;
+    // How far the clock of the drive is from that of the stops
+    final gap = _road(_at) - (_at * _leg + _full), sign = toStop ? 1 : -1;
     try {
-      final clock = Stopwatch()..start();
       await to.play();
-      await Future<void>.delayed(const Duration(milliseconds: 90));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
       Future<double> off() async {
-        final pair = await Future.wait([_at(from), _at(to)]);
-        var d = (pair[0] - gap) - pair[1];
-        if (from == _drive) d = (d + _loop / 2) % _loop - _loop / 2;
-        return d;
+        final pair = await Future.wait([_time(from), _time(to)]);
+        return (pair[0] - sign * gap - pair[1] + _loop / 2) % _loop - _loop / 2;
       }
 
       var d = await off();
-      if (d.abs() > .012 && d.abs() < .3) {
-        const nudge = .16;
+      if (d.abs() > .012 && d.abs() < .25) {
+        const nudge = .14;
         await to.setPlaybackSpeed((1 + d / nudge).clamp(.35, 2.0));
-        await Future<void>.delayed(const Duration(milliseconds: 160));
+        await Future<void>.delayed(const Duration(milliseconds: 140));
         await to.setPlaybackSpeed(1);
         d = await off();
       }
-      _showStop = showStop;
-      _state = next;
+      final now = await _time(_stop!), left = _at * _leg + _full + .03 - now;
+      if (left > 0) await Future<void>.delayed(_ms(left));
+      if (!toStop && !_goOn) {
+        _state = Drive.braking;
+        await to.pause();
+        return;
+      }
+      _showStop = toStop;
+      _state = toStop ? Drive.braking : Drive.driving;
       notifyListeners();
-      debugPrint('Film: joined ${next.name}, ${(d * 1000).round()} ms apart, took ${clock.elapsedMilliseconds} ms');
+      debugPrint('Film: ${_state.name}, ${(d * 1000).round()} ms apart, ${(left * 1000).round()} ms to spare');
       await Future<void>.delayed(const Duration(milliseconds: 60));
       await from.pause();
-      if (showStop) {
-        // Wait at the place where the drive will pick up again
-        final round = ((await _at(from)) / _loop).floor();
-        final room = (from.value.duration.inSeconds / _loop).floor() - 2;
-        await from.seekTo(Duration(milliseconds: (((round < room ? round : 0) * _loop + _joinAt) * 1000).round()));
-      }
     } finally {
       _joining = false;
     }
@@ -336,7 +409,9 @@ class _FilmPicture extends StatelessWidget {
 }
 
 /// A short film that loops while it can be seen, with a picture before it is
-/// ready and when Reduce Motion is on. With [once] it plays a single time.
+/// ready and when Reduce Motion or Low Power Mode is on. With [once] it plays a
+/// single time and holds its last picture, called [rest] if that differs from
+/// the first.
 class LoopFilm extends StatefulWidget {
   const LoopFilm(
     this.name, {
@@ -346,8 +421,10 @@ class LoopFilm extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.alignment = Alignment.center,
     this.label,
+    this.rest,
   });
   final String name;
+  final String? rest;
   final double ratio;
   final bool once;
   final BoxFit fit;
@@ -358,22 +435,40 @@ class LoopFilm extends StatefulWidget {
   State<LoopFilm> createState() => LoopFilmState();
 }
 
-class LoopFilmState extends State<LoopFilm> {
+class LoopFilmState extends State<LoopFilm> with SingleTickerProviderStateMixin {
   VideoPlayerController? _v;
   bool _ready = false;
+  bool _calm = false;
+  bool _seen = true;
+
+  @override
+  void initState() {
+    super.initState();
+    PowerSaving.instance.addListener(_changed);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_v == null && !Motion.calm(context)) _open();
+    _calm = Motion.calm(context);
     // Pauses by itself behind other screens and hidden tabs
-    final seen = TickerMode.valuesOf(context).enabled;
-    if (_ready) seen ? _resume() : _v!.pause();
+    _seen = TickerMode.valuesOf(context).enabled;
+    _changed();
   }
 
-  void _resume() {
-    if (widget.once && _v!.value.isCompleted) return;
-    _v!.play();
+  bool get _still => _calm || PowerSaving.instance.value;
+
+  void _changed() {
+    if (!mounted) return;
+    if (_still || !_seen) {
+      _v?.pause();
+      _coast?.stop();
+    } else if (_v == null) {
+      _open();
+    } else if (_ready && !(widget.once && _v!.value.isCompleted) && !_held) {
+      _v!.play();
+    }
+    if (_still && _ready) setState(() {});
   }
 
   Future<void> _open() async {
@@ -386,7 +481,7 @@ class LoopFilmState extends State<LoopFilm> {
       await v.setVolume(0);
       await v.setLooping(!widget.once);
       if (!mounted) return;
-      if (TickerMode.valuesOf(context).enabled) await v.play();
+      if (_seen && !_still) await v.play();
       if (mounted) setState(() => _ready = true);
     } catch (e) {
       debugPrint('Film ${widget.name}: $e');
@@ -395,12 +490,67 @@ class LoopFilmState extends State<LoopFilm> {
 
   /// Plays it once more from the start.
   void again() {
-    if (!_ready) return;
+    if (!_ready || _still) return;
+    _held = false;
+    _coast?.stop();
     _v!.seekTo(Duration.zero).then((_) => mounted ? _v!.play() : null);
+  }
+
+  // ── Turning it by hand ─────────────────────────────────────────────────────
+  Ticker? _coast;
+  bool _held = false, _seeking = false;
+  double _turn = 0, _shown = -1, _speed = 0;
+  Duration _last = Duration.zero;
+
+  /// A finger takes hold of the vehicle.
+  Future<void> grab() async {
+    if (!_ready || _still) return;
+    _coast?.stop();
+    _held = true;
+    await _v!.pause();
+    final at = await _v!.position ?? Duration.zero;
+    _turn = _Spin.turnAt(at.inMicroseconds / 1e6);
+  }
+
+  /// Turns it by a part of a full turn.
+  void turn(double by) {
+    if (!_held) return;
+    _turn += by;
+    _seek();
+  }
+
+  /// Lets go: it keeps turning for a moment, slower and slower.
+  void letGo(double speed) {
+    if (!_held) return;
+    _speed = speed.clamp(-2.5, 2.5);
+    _last = Duration.zero;
+    _coast ??= createTicker((now) {
+      final dt = (now - _last).inMicroseconds / 1e6;
+      _last = now;
+      _speed *= math.exp(-3.2 * dt);
+      turn(_speed * dt);
+      if (_speed.abs() < .012) _coast!.stop();
+    });
+    _coast!
+      ..stop()
+      ..start();
+  }
+
+  /// One jump at a time, always to where the vehicle should be by then.
+  Future<void> _seek() async {
+    if (_seeking) return;
+    _seeking = true;
+    while (mounted && _shown != _turn) {
+      _shown = _turn;
+      await _v!.seekTo(Duration(microseconds: (_Spin.timeAt(_turn) * 1e6).round()));
+    }
+    _seeking = false;
   }
 
   @override
   void dispose() {
+    PowerSaving.instance.removeListener(_changed);
+    _coast?.dispose();
     _v?.dispose();
     super.dispose();
   }
@@ -420,16 +570,40 @@ class LoopFilmState extends State<LoopFilm> {
             fit: StackFit.expand,
             children: [
               Image.asset(
-                'assets/film/${widget.name}.webp',
+                'assets/film/${_still ? widget.rest ?? widget.name : widget.name}.webp',
                 fit: BoxFit.fill,
                 gaplessPlayback: true,
                 excludeFromSemantics: true,
               ),
-              if (_ready) VideoPlayer(_v!),
+              if (_ready && !_still) VideoPlayer(_v!),
             ],
           ),
         ),
       ),
     ),
   );
+}
+
+/// How far the vehicle has turned at each moment of its film. The film starts
+/// and ends gently, so the turn doesn't run evenly with the clock.
+abstract final class _Spin {
+  static const _soft = .9; // seconds to reach full speed, and to stop
+  static const _length = 6.0333;
+  static const _full = _length - _soft; // seconds at full speed that make one turn
+
+  /// Part of a turn, 0 to 1, after [t] seconds.
+  static double turnAt(double t) {
+    if (t < _soft) return t * t / (2 * _soft) / _full;
+    final left = _length - t;
+    if (left < _soft) return 1 - left * left / (2 * _soft) / _full;
+    return (t - _soft / 2) / _full;
+  }
+
+  /// The moment that shows [turn], which may be any number of turns.
+  static double timeAt(double turn) {
+    final part = (turn % 1) * _full, last = _full - part;
+    if (part < _soft / 2) return math.sqrt(2 * _soft * part);
+    if (last < _soft / 2) return _length - math.sqrt(2 * _soft * last) - .001;
+    return part + _soft / 2;
+  }
 }

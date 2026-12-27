@@ -81,4 +81,12 @@ class PastRide {
   String get from => ride.fromFor(me);
   String get to => ride.toFor(me);
   double get km => !happened ? 0 : (drove ? ride.distance : ride.rider(me).distance);
+
+  /// How long it took: the whole drive, or the part they were in the car for.
+  int? get minutes {
+    if (!happened) return null;
+    if (drove) return minutesBetween(ride.raw['startedAt'], ride.raw['completedAt']);
+    final d = ride.detailsOf(me);
+    return minutesBetween(d?['boardedAt'], d?['droppedAt'] ?? ride.raw['completedAt']);
+  }
 }

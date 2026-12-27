@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:flutter/cupertino.dart' show CupertinoSliverRefreshControl, RefreshIndicatorMode;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../core/place.dart';
+import '../core/past_ride.dart';
 import '../core/ride_view.dart';
-import '../core/utils.dart';
 import '../ui/controls.dart';
 import '../ui/film.dart';
 import '../ui/icons.dart';
@@ -14,9 +12,8 @@ import '../ui/pieces.dart';
 import '../ui/press.dart';
 import '../ui/refresh.dart';
 import '../ui/tokens.dart';
-import '../ui/trip_form.dart';
+import '../ui/when_sheet.dart';
 import 'place_search_screen.dart';
-import 'admin_panel_screen.dart';
 import 'find_ride_screen.dart';
 import 'home_screen.dart';
 import 'offer_ride_screen.dart';
@@ -34,7 +31,6 @@ class HomeTab extends StatefulWidget {
     required this.rides,
     required this.loaded,
     required this.offline,
-    required this.isAdmin,
     required this.late,
     required this.shift,
     required this.onRefresh,
@@ -44,7 +40,7 @@ class HomeTab extends StatefulWidget {
 
   final String name, email;
   final List<dynamic> rides;
-  final bool loaded, offline, isAdmin;
+  final bool loaded, offline;
   final Duration late;
   final ValueNotifier<double> shift;
   final Future<void> Function() onRefresh;
@@ -63,41 +59,59 @@ class HomeTab extends StatefulWidget {
 
 class _HomeTabState extends State<HomeTab> {
   final _scroll = ScrollController();
+  final _pull = PullState();
   final _tip = ValueNotifier<(String, double)>(('Pull to refresh', 0));
-  RefreshIndicatorMode _mode = RefreshIndicatorMode.inactive;
   String? _news;
+  Timer? _newsGone;
+
+  /// How far down the cards wait while refreshing.
+  static const _room = 60.0;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_moved);
+    _pull.drop.addListener(_moved);
+    _pull.stage.addListener(_tell);
   }
 
   void _moved() {
-    final o = _scroll.offset;
+    final o = _scroll.hasClients ? math.max(0.0, _scroll.offset) : 0.0;
     // The road is further away than the cards, so it follows more slowly
-    widget.shift.value = o > 0 ? -o : -o * .6;
+    widget.shift.value = _pull.drop.value * .6 - o;
     _tell();
   }
 
   void _tell() {
-    final pulled = math.max(0.0, -(_scroll.hasClients ? _scroll.offset : 0));
-    final held = _mode == RefreshIndicatorMode.refresh || _mode == RefreshIndicatorMode.armed;
-    final text = _news ?? (held ? 'Checking for rides' : 'Pull to refresh');
-    _tip.value = (text, held || _news != null ? 1 : ((pulled - 22) / 34).clamp(0, 1));
+    final stage = _pull.stage.value;
+    final held = stage == PullStage.ready || stage == PullStage.working;
+    final text =
+        _news ??
+        switch (stage) {
+          PullStage.ready => 'Let go to refresh',
+          PullStage.working => 'Checking for rides',
+          _ => 'Pull to refresh',
+        };
+    final closing = stage == PullStage.done || stage == PullStage.failed;
+    _tip.value = (text, held || _news != null ? 1 : (closing ? 0 : ((_pull.drop.value - 22) / 34).clamp(0, 1)));
   }
 
-  Future<void> _refresh() async {
+  Future<bool> _refresh() async {
     final before = _waiting;
-    await MountainFilm.instance.during(refreshNicely(widget.onRefresh));
-    if (!mounted) return;
+    final ok = await MountainFilm.instance.during(refreshNicely(widget.onRefresh));
+    if (!mounted) return ok;
     final more = _waiting - before;
-    _news = widget.offline
+    _news = widget.offline || !ok
         ? 'Couldn’t refresh. Try again.'
         : (more > 0 ? '$more new request${more == 1 ? '' : 's'}' : 'You’re up to date');
+    // Stays to be read while the cards are already back in place
+    _newsGone?.cancel();
+    _newsGone = Timer(const Duration(milliseconds: 1500), () {
+      _news = null;
+      if (mounted) _tell();
+    });
     _tell();
-    await Future<void>.delayed(const Duration(milliseconds: 800));
-    _news = null;
+    return ok;
   }
 
   Iterable<RideView> get _mine =>
@@ -119,15 +133,9 @@ class _HomeTabState extends State<HomeTab> {
 
   (double, double) get _money {
     var earned = 0.0, spent = 0.0;
-    for (final r in widget.rides.whereType<Map<String, dynamic>>().map(RideView.new)) {
-      if (!r.finished) continue;
-      if (r.isDriver(widget.email)) {
-        for (final e in r.dropped) {
-          earned += r.rider(e).fare;
-        }
-      } else if (r.dropped.contains(widget.email.toLowerCase().trim())) {
-        spent += r.rider(widget.email).fare;
-      }
+    // The same sums as in History, so the two never disagree
+    for (final p in PastRide.all(widget.rides, widget.email)) {
+      p.drove ? earned += p.money : spent += p.money;
     }
     return (earned, spent);
   }
@@ -145,7 +153,7 @@ class _HomeTabState extends State<HomeTab> {
   );
 
   Future<void> _when() async {
-    final l = await askWhen(context, null);
+    final l = await askWhen(context, null, clock: false);
     if (l != null && mounted) _form(leave: l.at);
   }
 
@@ -175,7 +183,9 @@ class _HomeTabState extends State<HomeTab> {
 
   @override
   void dispose() {
+    _newsGone?.cancel();
     _scroll.dispose();
+    _pull.dispose();
     _tip.dispose();
     super.dispose();
   }
@@ -211,23 +221,14 @@ class _HomeTabState extends State<HomeTab> {
     return Stack(
       children: [
         Positioned.fill(
-          child: CustomScrollView(
+          child: PullArea(
             controller: _scroll,
-            physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+            state: _pull,
+            room: _room,
+            trigger: 76,
+            onRefresh: _refresh,
+            behind: (_, _) => const SizedBox.shrink(),
             slivers: [
-              CupertinoSliverRefreshControl(
-                refreshTriggerPullDistance: 92,
-                refreshIndicatorExtent: 60,
-                onRefresh: _refresh,
-                builder: (context, mode, _, _, _) {
-                  if (mode != _mode) {
-                    if (mode == RefreshIndicatorMode.armed) HapticFeedback.mediumImpact();
-                    _mode = mode;
-                    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _tell() : null);
-                  }
-                  return const SizedBox.expand();
-                },
-              ),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(16, top, 16, 14),
                 sliver: SliverList.list(
@@ -245,48 +246,6 @@ class _HomeTabState extends State<HomeTab> {
                 ),
               ),
             ],
-          ),
-        ),
-        Positioned(
-          right: kGutter,
-          top: safe.top + 7,
-          child: Arrive(
-            delay: widget.late,
-            from: 0,
-            child: Row(
-              children: [
-                if (widget.isAdmin) ...[
-                  RoundButton(
-                    Ic.shield,
-                    label: 'Admin',
-                    floating: true,
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminPanelScreen())),
-                  ),
-                  const SizedBox(width: 10),
-                ],
-                Pressable(
-                  onTap: () => widget.onTab(3),
-                  label: 'Your account',
-                  radius: 23,
-                  scale: .92,
-                  child: Container(
-                    width: 46,
-                    height: 46,
-                    alignment: Alignment.center,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white,
-                      boxShadow: [BoxShadow(color: Color(0x2E000000), blurRadius: 12, offset: Offset(0, 3))],
-                    ),
-                    child: Text(
-                      initialOf(widget.name),
-                      textScaler: TextScaler.noScaling,
-                      style: T.of(19, 750, height: 1),
-                    ),
-                  ),
-                ),
-              ],
-            ),
           ),
         ),
         Positioned(

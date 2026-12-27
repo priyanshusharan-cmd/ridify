@@ -10,6 +10,7 @@ import '../ui/refresh.dart';
 import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'find_ride_screen.dart';
+import 'live_panels.dart' show SeatsLine;
 import 'live_tracking_screen.dart';
 import 'offer_ride_screen.dart';
 import 'requests_screen.dart';
@@ -67,6 +68,35 @@ class RidesTab extends StatelessWidget {
 
     void go(Widget page) => Navigator.push(context, MaterialPageRoute(builder: (_) => page)).then((_) => onRefresh());
 
+    final posted = next.where((r) => r.isDriver(myEmail)).toList();
+    final waiting = next.where((r) => r.isRequested(myEmail)).toList();
+    final booked = next.where((r) => !posted.contains(r) && !waiting.contains(r)).toList();
+    var at = 0;
+    final parts = <Widget>[
+      for (final (title, list) in [
+        ('Happening now', now),
+        ('Posted by you', posted),
+        ('Booked', booked),
+        ('Waiting for a reply', waiting),
+      ])
+        if (list.isNotEmpty) ...[
+          Padding(
+            padding: EdgeInsets.only(top: at == 0 ? 0 : 10, bottom: 12),
+            child: SectionTitle(title),
+          ),
+          for (final r in list)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Arrive.at(
+                at++,
+                child: identical(list, waiting)
+                    ? _Asked(r, me: myEmail, onTap: () => open(r), onDone: onRefresh)
+                    : _RideCard(r, me: myEmail, onTap: () => open(r)),
+              ),
+            ),
+        ],
+    ];
+
     return Column(
       children: [
         Expanded(
@@ -74,7 +104,7 @@ class RidesTab extends StatelessWidget {
             onRefresh: onRefresh,
             top: MediaQuery.paddingOf(context).top,
             slivers: [
-              const SliverToBoxAdapter(child: BigTitle('Rides')),
+              const SliverToBoxAdapter(child: BigTitle('Your rides')),
               if (mine.isEmpty && !loaded)
                 const SliverPadding(
                   padding: EdgeInsets.symmetric(horizontal: kGutter),
@@ -96,31 +126,7 @@ class RidesTab extends StatelessWidget {
               else
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(kGutter, 0, kGutter, 20),
-                  sliver: SliverList.list(
-                    children: [
-                      for (final (i, r) in now.indexed)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Arrive.at(
-                            i,
-                            child: _Now(r, me: myEmail, onTap: () => open(r)),
-                          ),
-                        ),
-                      if (next.isNotEmpty) ...[
-                        if (now.isNotEmpty)
-                          const Padding(
-                            padding: EdgeInsets.only(top: 14, bottom: 12),
-                            child: SectionTitle('Coming up'),
-                          ),
-                        Arrive.at(
-                          now.length,
-                          child: RList(
-                            children: [for (final r in next) _Next(r, me: myEmail, onTap: () => open(r))],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                  sliver: SliverList.list(children: parts),
                 ),
             ],
           ),
@@ -145,62 +151,70 @@ class RidesTab extends StatelessWidget {
   );
 }
 
-/// The ride happening now, in black.
-class _Now extends StatelessWidget {
-  const _Now(this.ride, {required this.me, required this.onTap});
+/// One ride: when, from where to where, and who it is about.
+class _RideCard extends StatelessWidget {
+  const _RideCard(this.ride, {required this.me, required this.onTap});
   final RideView ride;
   final String me;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final c = context.c, driving = ride.isDriver(me);
-    final aboard = ride.riders.length;
-    final text = driving
-        ? (aboard == 0 ? 'You’re driving' : 'You’re driving $aboard rider${aboard == 1 ? '' : 's'}')
-        : ride.finished
-        ? '${rupees(ride.rider(me).fare)} to pay ${ride.driverName.split(' ').first}'
-        : '${ride.driverName.split(' ').first} is driving';
+    final c = context.c, r = ride, driving = r.isDriver(me), live = r.isLiveFor(me);
+    final n = r.requests.length, taken = r.takenSeats, driver = r.driverName;
+    final pill = live
+        ? (r.finished ? const Pill('To pay', tone: Tone.bad) : const LivePill())
+        : driving
+        ? (n > 0 ? Pill('$n request${n == 1 ? '' : 's'}') : null)
+        : const Pill('Booked', tone: Tone.good);
     return Pressable(
       onTap: onTap,
       radius: Corner.card,
-      scale: .98,
+      scale: .985,
       child: Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(Corner.card)),
+        padding: EdgeInsets.fromLTRB(17, 15, 17, driving ? 16 : 13),
+        decoration: BoxDecoration(
+          color: c.bg,
+          borderRadius: BorderRadius.circular(Corner.card),
+          border: Border.all(color: live ? c.ink : c.line, width: live ? 2 : 1.5),
+        ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                _Pulse(on: ride.started),
-                const SizedBox(width: 9),
-                Text(
-                  ride.finished ? 'Ride finished' : 'Happening now',
-                  style: T.of(15, 700, color: c.onAccent, height: 1.2),
-                ),
+                Expanded(child: BigTime(r.leaves)),
+                ?pill,
               ],
             ),
-            const SizedBox(height: 13),
+            const SizedBox(height: 11),
+            TripLine(from: placeName(r.fromFor(me)), to: placeName(r.toFor(me)), gap: 5),
+            const SizedBox(height: 14),
+            const Line(),
+            SizedBox(height: driving ? 14 : 12),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'To ${placeName(ride.toFor(me))}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: T.of(28, 750, color: c.onAccent, height: 1.12, track: -.03),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(text, style: T.of(16, 550, color: c.onAccent)),
-                    ],
-                  ),
+                  child: driving
+                      ? SeatsLine(filled: taken, total: r.totalSeats, text: '$taken of ${r.totalSeats} seats taken')
+                      : Row(
+                          children: [
+                            Avatar(driver, size: 34),
+                            const SizedBox(width: 11),
+                            Flexible(
+                              child: Text(
+                                r.finished
+                                    ? '${rupees(r.rider(me).fare)} to pay ${driver.split(' ').first}'
+                                    : '$driver is driving',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: T.of(16.5, 600, color: c.ink),
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
-                RIcon(Ic.fwd, size: 24, color: c.onAccent, weight: 2.4),
+                if (live || !driving) RIcon(Ic.right, size: 19, color: c.sub, weight: 2.2),
               ],
             ),
           ],
@@ -210,21 +224,20 @@ class _Now extends StatelessWidget {
   }
 }
 
-/// A white dot that glows softly while a ride is on the road.
-class _Pulse extends StatefulWidget {
-  const _Pulse({required this.on});
-  final bool on;
+/// "Live", with a dot that glows softly.
+class LivePill extends StatefulWidget {
+  const LivePill({super.key});
   @override
-  State<_Pulse> createState() => _PulseState();
+  State<LivePill> createState() => _LivePillState();
 }
 
-class _PulseState extends State<_Pulse> with SingleTickerProviderStateMixin {
+class _LivePillState extends State<LivePill> with SingleTickerProviderStateMixin {
   late final _run = AnimationController(vsync: this, duration: const Duration(milliseconds: 1900));
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    widget.on && !Motion.calm(context) ? _run.repeat() : _run.stop();
+    Motion.calm(context) ? _run.stop() : _run.repeat();
   }
 
   @override
@@ -234,99 +247,101 @@ class _PulseState extends State<_Pulse> with SingleTickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: 9,
-    child: Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Positioned.fill(
-          child: ScaleTransition(
-            scale: _run.drive(Tween(begin: 1.0, end: 2.6).chain(CurveTween(curve: Motion.out))),
-            child: FadeTransition(
-              opacity: _run.drive(Tween(begin: .55, end: 0.0)),
-              child: const DecoratedBox(
-                decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white),
-              ),
+  Widget build(BuildContext context) {
+    final c = context.c, dot = BoxDecoration(shape: BoxShape.circle, color: c.go);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(color: c.goSoft, borderRadius: BorderRadius.circular(99)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox.square(
+            dimension: 8,
+            child: Stack(
+              clipBehavior: Clip.none,
+              fit: StackFit.expand,
+              children: [
+                ScaleTransition(
+                  scale: _run.drive(Tween(begin: 1.0, end: 2.6).chain(CurveTween(curve: Motion.out))),
+                  child: FadeTransition(
+                    opacity: _run.drive(Tween(begin: .5, end: 0.0)),
+                    child: DecoratedBox(decoration: dot),
+                  ),
+                ),
+                DecoratedBox(decoration: dot),
+              ],
             ),
           ),
-        ),
-        const Positioned.fill(
-          child: DecoratedBox(
-            decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white),
-          ),
-        ),
-      ],
-    ),
-  );
+          const SizedBox(width: 7),
+          Text('Live', style: T.of(14, 700, color: c.go, height: 1.15)),
+        ],
+      ),
+    );
+  }
 }
 
-class _Next extends StatelessWidget {
-  const _Next(this.ride, {required this.me, required this.onTap});
+/// A seat you asked for: who has to answer, and a way out.
+class _Asked extends StatefulWidget {
+  const _Asked(this.ride, {required this.me, required this.onTap, required this.onDone});
   final RideView ride;
   final String me;
   final VoidCallback onTap;
+  final Future<void> Function() onDone;
+  @override
+  State<_Asked> createState() => _AskedState();
+}
+
+class _AskedState extends State<_Asked> {
+  bool _busy = false;
+
+  Future<void> _cancel() async {
+    final r = widget.ride;
+    if (!await confirm(
+          context,
+          title: 'Cancel your request?',
+          text: '${r.driverName.split(' ').first} won’t see it any more. You can ask again later.',
+          yes: 'Cancel request',
+          no: 'Keep waiting',
+          danger: true,
+        ) ||
+        !mounted) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await RideService.declineRider(r.id, widget.me);
+      await widget.onDone();
+      if (mounted) Toast.say(context, 'Request cancelled');
+    } catch (e) {
+      if (mounted) Toast.bad(context, e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final c = context.c, leaves = ride.leaves, driving = ride.isDriver(me);
-    final n = ride.requests.length, riders = ride.riders.length;
-    final pill = driving
-        ? (n > 0
-              ? Pill('$n request${n == 1 ? '' : 's'}', tone: Tone.dark)
-              : riders > 0
-              ? Pill('$riders rider${riders == 1 ? '' : 's'}')
-              : null)
-        : ride.isRequested(me)
-        ? const Pill('Waiting')
-        : const Pill('Booked', tone: Tone.good);
-    return Pressable(
-      onTap: onTap,
-      scale: .985,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 84),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 76,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    leaves == null ? 'Soon' : clockLabel(leaves),
-                    maxLines: 1,
-                    style: T.of(17, 700, color: c.ink, height: 1.2, figures: true),
-                  ),
-                  if (leaves != null) Text(dayLabel(leaves), maxLines: 1, style: T.small.copyWith(color: c.sub)),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    placeName(ride.toFor(me)),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: T.of(18, 700, color: c.ink, height: 1.2),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    driving ? 'You’re driving' : 'With ${ride.driverName.split(' ').first}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: T.note.copyWith(color: c.sub),
-                  ),
-                ],
-              ),
-            ),
-            if (pill != null) ...[const SizedBox(width: 8), pill],
-            const SizedBox(width: 8),
-            RIcon(Ic.right, size: 17, color: c.sub, weight: 2.2),
-          ],
+    final r = widget.ride, leaves = r.leaves, day = leaves == null ? '' : dayLabel(leaves);
+    return RCard(
+      onTap: widget.onTap,
+      padding: const EdgeInsets.fromLTRB(13, 4, 13, 4),
+      child: PersonRow(
+        name: r.driverName,
+        verified: r.driverVerified,
+        avatar: 44,
+        height: 66,
+        detail: [
+          'To ${placeName(r.toFor(widget.me))}',
+          if (leaves != null) '${day == 'Today' ? '' : '$day '}${clockLabel(leaves)}',
+        ].join(', '),
+        trailing: RButton(
+          'Cancel',
+          look: Look.danger,
+          height: 46,
+          fontSize: 16,
+          expand: false,
+          busy: _busy,
+          onTap: _cancel,
         ),
       ),
     );

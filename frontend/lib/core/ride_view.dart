@@ -180,3 +180,13 @@ String rupees(num amount) {
   final grouped = head.replaceAllMapped(RegExp(r'(\d)(?=(\d\d)+$)'), (m) => '${m[1]},');
   return '${amount < 0 ? '-' : ''}₹${head.isEmpty ? tail : '$grouped,$tail'}';
 }
+
+/// "1 h 12 min"
+String lasted(int minutes) =>
+    minutes < 60 ? '$minutes min' : '${minutes ~/ 60} h${minutes % 60 == 0 ? '' : ' ${minutes % 60} min'}';
+
+/// Whole minutes between two server times, or null when one is missing.
+int? minutesBetween(Object? from, Object? to) {
+  final a = DateTime.tryParse('$from'), b = DateTime.tryParse('$to');
+  return a == null || b == null ? null : b.difference(a).inMinutes.clamp(0, 100000);
+}

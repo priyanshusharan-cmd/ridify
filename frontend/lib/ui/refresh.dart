@@ -1,12 +1,203 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'motion.dart';
 import 'tokens.dart';
 
+enum PullStage {
+  /// Nothing is going on.
+  idle,
+
+  /// A finger is pulling, not far enough yet.
+  pulling,
+
+  /// Far enough: letting go refreshes.
+  ready,
+
+  /// Looking for news.
+  working,
+
+  /// Got an answer, closing again.
+  done,
+
+  /// Closing without an answer.
+  failed,
+}
+
+/// What a pull is doing right now.
+class PullState {
+  /// How far down the content is, whatever keeps it there.
+  final drop = ValueNotifier<double>(0);
+  final stage = ValueNotifier(PullStage.idle);
+
+  void dispose() {
+    drop.dispose();
+    stage.dispose();
+  }
+}
+
 /// A scrolling page that can be pulled down to refresh.
+///
+/// The content follows the finger, refreshing starts when it lets go, and one
+/// spring carries it to where it waits and back up. The scroll position itself
+/// is never adjusted halfway, which is what makes other pulls stutter.
+class PullArea extends StatefulWidget {
+  const PullArea({
+    super.key,
+    required this.onRefresh,
+    required this.slivers,
+    required this.room,
+    required this.trigger,
+    required this.behind,
+    this.controller,
+    this.state,
+  });
+
+  /// Gives back false when there was no answer.
+  final Future<bool> Function() onRefresh;
+  final List<Widget> slivers;
+
+  /// How far down the content waits while refreshing.
+  final double room;
+
+  /// How far it must be pulled for letting go to count.
+  final double trigger;
+
+  /// What shows in the space above the content.
+  final Widget Function(BuildContext context, PullState pull) behind;
+  final ScrollController? controller;
+  final PullState? state;
+
+  @override
+  State<PullArea> createState() => _PullAreaState();
+}
+
+class _PullAreaState extends State<PullArea> with SingleTickerProviderStateMixin {
+  late final ScrollController _scroll = widget.controller ?? ScrollController();
+  late final PullState _pull = widget.state ?? PullState();
+
+  /// Holds the content down without the finger's help.
+  late final AnimationController _hold;
+  bool _dragging = false, _handing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _hold = AnimationController.unbounded(vsync: this, value: 0)..addListener(_moved);
+    _scroll.addListener(_moved);
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_moved);
+    _hold.dispose();
+    if (widget.controller == null) _scroll.dispose();
+    if (widget.state == null) _pull.dispose();
+    super.dispose();
+  }
+
+  double get _pulled => _scroll.hasClients ? math.max(0, -_scroll.offset) : 0;
+  bool get _busy => _pull.stage.value.index >= PullStage.working.index;
+
+  void _moved() {
+    if (_handing) return;
+    _pull.drop.value = math.max(0, _hold.value) + _pulled;
+    if (_busy) return;
+    final p = _pulled, was = _pull.stage.value;
+    if (!_dragging) {
+      if (p == 0) _pull.stage.value = PullStage.idle;
+      return;
+    }
+    // A little slack, so it doesn't flicker right at the edge
+    final far = p >= widget.trigger - (was == PullStage.ready ? 14 : 0);
+    _pull.stage.value = far ? PullStage.ready : (p > 0 ? PullStage.pulling : PullStage.idle);
+    if (far && was != PullStage.ready) HapticFeedback.mediumImpact();
+  }
+
+  bool _heard(ScrollNotification n) {
+    if (n.depth != 0) return false;
+    if (n is ScrollUpdateNotification && n.dragDetails != null) {
+      _dragging = true;
+    } else if (_dragging && (n is ScrollUpdateNotification || n is ScrollEndNotification)) {
+      _dragging = false;
+      // Before the next picture, but not in the middle of this news
+      if (_pull.stage.value == PullStage.ready) scheduleMicrotask(_refresh);
+    }
+    return false;
+  }
+
+  TickerFuture _spring(double to) => _hold.animateWith(
+    SpringSimulation(SpringDescription.withDampingRatio(mass: 1, stiffness: 210), _hold.value, to, 0, snapToEnd: true),
+  );
+
+  Future<void> _refresh() async {
+    if (!mounted || _busy) return;
+    _pull.stage.value = PullStage.working;
+    // From here the spring holds what the finger held, at the same height
+    final from = _pulled;
+    _handing = true;
+    if (from > 0) _scroll.jumpTo(0);
+    _hold.value = from;
+    _handing = false;
+    _moved();
+    _spring(widget.room);
+    final ok = await widget.onRefresh();
+    if (!mounted) return;
+    _pull.stage.value = ok ? PullStage.done : PullStage.failed;
+    // Long enough to read how it went
+    await Future<void>.delayed(const Duration(milliseconds: 260));
+    if (!mounted) return;
+    try {
+      await _spring(0).orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (!mounted) return;
+    _hold.value = 0;
+    _pull.stage.value = PullStage.idle;
+    _moved();
+  }
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        Align(alignment: Alignment.topCenter, child: widget.behind(context, _pull)),
+        AnimatedBuilder(
+          animation: _hold,
+          builder: (context, child) => Transform.translate(offset: Offset(0, math.max(0, _hold.value)), child: child),
+          child: RepaintBoundary(
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _heard,
+              child: CustomScrollView(
+                controller: _scroll,
+                physics: const _LightPull(parent: AlwaysScrollableScrollPhysics()),
+                slivers: widget.slivers,
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Bounces like every iPhone list, but gives way more easily at the start.
+class _LightPull extends BouncingScrollPhysics {
+  const _LightPull({super.parent});
+
+  @override
+  _LightPull applyTo(ScrollPhysics? ancestor) => _LightPull(parent: buildParent(ancestor));
+
+  @override
+  double frictionFactor(double overscrollFraction) => .7 * math.pow(1 - overscrollFraction, 2).toDouble();
+}
+
+/// A list with the wind-up car.
 ///
 /// Pull and a small car rolls backwards with the finger, like a wind-up toy.
 /// Let go and it drives while the app looks for news, then speeds off.
@@ -20,6 +211,7 @@ class RefreshPage extends StatelessWidget {
     this.top = 0,
   });
 
+  /// May give back false to say there was no answer.
   final Future<void> Function() onRefresh;
   final List<Widget> slivers;
   final ScrollController? controller;
@@ -34,42 +226,39 @@ class RefreshPage extends StatelessWidget {
   static const patience = Duration(seconds: 10);
 
   @override
-  Widget build(BuildContext context) => CustomScrollView(
+  Widget build(BuildContext context) => PullArea(
     controller: controller,
-    physics: const BouncingScrollPhysics(
-      parent: AlwaysScrollableScrollPhysics(),
-      decelerationRate: ScrollDecelerationRate.fast,
-    ),
-    slivers: [
-      CupertinoSliverRefreshControl(
-        refreshTriggerPullDistance: WindUpCar.trigger + top,
-        refreshIndicatorExtent: WindUpCar.height + top,
-        onRefresh: () => refreshNicely(onRefresh),
-        builder: (context, mode, pulled, trigger, extent) =>
-            WindUpCar(mode: mode, pulled: pulled, top: top, what: what),
-      ),
-      ...slivers,
-    ],
+    onRefresh: () => refreshNicely(onRefresh),
+    room: WindUpCar.height + top,
+    trigger: WindUpCar.height + top - 26,
+    behind: (context, pull) => WindUpCar(pull: pull, top: top, what: what),
+    slivers: slivers,
   );
 }
 
 /// Gives a refresh long enough to be seen, and an end if nothing answers.
-Future<void> refreshNicely(Future<void> Function() work) async {
+Future<bool> refreshNicely(Future<void> Function() work) async {
   HapticFeedback.lightImpact();
-  await Future.wait([
-    work().timeout(RefreshPage.patience, onTimeout: () {}).catchError((Object _) {}),
-    Future<void>.delayed(const Duration(milliseconds: 900)),
-  ]);
+  final seen = Future<void>.delayed(const Duration(milliseconds: 700));
+  var ok = true;
+  try {
+    // Most callers say nothing; false means there was no answer
+    final Object? said = await (work() as Future<Object?>).timeout(RefreshPage.patience, onTimeout: () => false);
+    ok = said != false;
+  } catch (e) {
+    debugPrint('Refresh: $e');
+    ok = false;
+  }
+  await seen;
+  return ok;
 }
 
 class WindUpCar extends StatefulWidget {
-  const WindUpCar({super.key, required this.mode, required this.pulled, required this.top, required this.what});
-  final RefreshIndicatorMode mode;
-  final double pulled;
+  const WindUpCar({super.key, required this.pull, required this.top, required this.what});
+  final PullState pull;
   final double top;
   final String what;
 
-  static const trigger = 118.0;
   static const height = 110.0;
 
   @override
@@ -78,14 +267,18 @@ class WindUpCar extends StatefulWidget {
 
 class _WindUpCarState extends State<WindUpCar> with SingleTickerProviderStateMixin {
   static ui.Image? _sheet; // every wheel position, drawn once
-  late final _clock = AnimationController.unbounded(vsync: this)..addListener(_drive);
+  late final AnimationController _clock;
   final _paint = ValueNotifier<_Car>(const _Car());
   Duration _last = Duration.zero;
   double _speed = 0;
+  bool _leaving = false;
 
   @override
   void initState() {
     super.initState();
+    _clock = AnimationController.unbounded(vsync: this)..addListener(_drive);
+    widget.pull.drop.addListener(_pulled);
+    widget.pull.stage.addListener(_changed);
     if (_sheet == null) _loadSheet();
   }
 
@@ -96,34 +289,32 @@ class _WindUpCarState extends State<WindUpCar> with SingleTickerProviderStateMix
     if (mounted) _paint.value = _paint.value.copy();
   }
 
-  @override
-  void didUpdateWidget(WindUpCar old) {
-    super.didUpdateWidget(old);
-    final m = widget.mode;
-    if (m == RefreshIndicatorMode.drag || m == RefreshIndicatorMode.armed && old.mode == RefreshIndicatorMode.drag) {
-      if (m == RefreshIndicatorMode.armed) HapticFeedback.mediumImpact();
-      final x = -.5 * math.max(0.0, widget.pulled - widget.top);
-      _paint.value = _paint.value.copy(x: x, roll: x, speed: 0);
+  PullStage get _stage => widget.pull.stage.value;
+
+  /// Winds the car up with the finger.
+  void _pulled() {
+    if (_stage != PullStage.pulling && _stage != PullStage.ready) return;
+    final x = -.5 * math.max(0.0, widget.pull.drop.value - widget.top);
+    _paint.value = _paint.value.copy(x: x, roll: x, speed: 0);
+  }
+
+  void _changed() {
+    switch (_stage) {
+      case PullStage.working:
+        _leaving = false;
+        if (Motion.calm(context) || _clock.isAnimating) return;
+        _last = Duration.zero;
+        _speed = 0;
+        _clock.repeat(min: 0, max: 1, period: const Duration(seconds: 1));
+      case PullStage.done || PullStage.failed:
+        _leaving = true;
+      case PullStage.idle:
+        _clock.stop();
+        _leaving = false;
+        _paint.value = const _Car();
+      default:
+        break;
     }
-    if (m == RefreshIndicatorMode.refresh && old.mode != m) _start();
-    if (m == RefreshIndicatorMode.done && old.mode != m) _leaving = true;
-    if (m == RefreshIndicatorMode.inactive) _stop();
-  }
-
-  bool _leaving = false;
-
-  void _start() {
-    _leaving = false;
-    if (Motion.calm(context) || _clock.isAnimating) return;
-    _last = Duration.zero;
-    _speed = 0;
-    _clock.repeat(min: 0, max: 1, period: const Duration(seconds: 1));
-  }
-
-  void _stop() {
-    _clock.stop();
-    _leaving = false;
-    _paint.value = const _Car();
   }
 
   void _drive() {
@@ -140,49 +331,62 @@ class _WindUpCarState extends State<WindUpCar> with SingleTickerProviderStateMix
 
   @override
   void dispose() {
+    widget.pull.drop.removeListener(_pulled);
+    widget.pull.stage.removeListener(_changed);
     _clock.dispose();
     _paint.dispose();
     super.dispose();
   }
 
-  String get _text => switch (widget.mode) {
-    RefreshIndicatorMode.drag || RefreshIndicatorMode.inactive => 'Pull to refresh',
-    RefreshIndicatorMode.armed => 'Checking for new ${widget.what}',
-    RefreshIndicatorMode.refresh => 'Checking for new ${widget.what}',
-    RefreshIndicatorMode.done => 'Up to date',
+  String _text(PullStage s) => switch (s) {
+    PullStage.idle || PullStage.pulling => 'Pull to refresh',
+    PullStage.ready => 'Let go to refresh',
+    PullStage.working => 'Checking for new ${widget.what}',
+    PullStage.done => 'Up to date',
+    PullStage.failed => 'Couldn’t refresh. Try again.',
   };
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    return ClipRect(
-      child: ColoredBox(
-        color: c.soft,
-        child: OverflowBox(
-          alignment: Alignment.bottomCenter,
-          minHeight: WindUpCar.height,
-          maxHeight: WindUpCar.height,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: RepaintBoundary(child: CustomPaint(painter: _CarPainter(_paint))),
-              ),
-              Positioned(
-                left: 20,
-                top: 9,
-                child: Semantics(
-                  liveRegion: true,
-                  child: Swap(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      _text,
-                      key: ValueKey(_text),
-                      style: T.of(15, 700, color: c.ink, height: 1.2),
-                    ),
-                  ),
+    final road = Stack(
+      children: [
+        Positioned.fill(
+          child: RepaintBoundary(child: CustomPaint(painter: _CarPainter(_paint))),
+        ),
+        Positioned(
+          left: 20,
+          top: 9,
+          child: ValueListenableBuilder(
+            valueListenable: widget.pull.stage,
+            builder: (context, stage, _) => Semantics(
+              liveRegion: stage != PullStage.idle,
+              child: Swap(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _text(stage),
+                  key: ValueKey(_text(stage)),
+                  style: T.of(15, 700, color: c.ink, height: 1.2),
                 ),
               ),
-            ],
+            ),
+          ),
+        ),
+      ],
+    );
+    return ValueListenableBuilder(
+      valueListenable: widget.pull.drop,
+      builder: (context, drop, child) => drop <= 0
+          ? const SizedBox(width: double.infinity)
+          : SizedBox(width: double.infinity, height: drop, child: child),
+      child: ClipRect(
+        child: ColoredBox(
+          color: c.soft,
+          child: OverflowBox(
+            alignment: Alignment.bottomCenter,
+            minHeight: WindUpCar.height,
+            maxHeight: WindUpCar.height,
+            child: road,
           ),
         ),
       ),

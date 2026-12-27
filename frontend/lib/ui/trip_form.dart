@@ -1,6 +1,5 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
-import '../core/constants.dart';
 import '../core/place.dart';
 import '../core/ride_view.dart';
 import 'controls.dart';
@@ -22,12 +21,14 @@ class RouteCard extends StatelessWidget {
     required this.onToMap,
     required this.onSwap,
     this.locating = false,
+    this.rowHeight = 67,
   });
   final Place? from, to;
   final VoidCallback onFrom, onTo, onFromMap, onToMap, onSwap;
 
   /// Still finding out where the person is.
   final bool locating;
+  final double rowHeight;
 
   @override
   Widget build(BuildContext context) => RCard(
@@ -42,11 +43,12 @@ class RouteCard extends StatelessWidget {
               start: true,
               empty: locating ? 'Finding you' : 'Where from?',
               busy: locating,
+              height: rowHeight,
               onTap: onFrom,
               onMap: onFromMap,
             ),
             const Padding(padding: EdgeInsets.only(left: 48, right: 16), child: Line()),
-            _PlaceRow(to, start: false, empty: 'Where to?', onTap: onTo, onMap: onToMap),
+            _PlaceRow(to, start: false, empty: 'Where to?', height: rowHeight, onTap: onTo, onMap: onToMap),
           ],
         ),
         Padding(
@@ -65,10 +67,12 @@ class _PlaceRow extends StatelessWidget {
     required this.empty,
     required this.onTap,
     required this.onMap,
+    required this.height,
     this.busy = false,
   });
   final Place? place;
   final bool start, busy;
+  final double height;
   final String empty;
   final VoidCallback onTap, onMap;
 
@@ -83,7 +87,7 @@ class _PlaceRow extends StatelessWidget {
             scale: .99,
             label: p == null ? empty : '${start ? 'From' : 'To'} ${p.name}, change',
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 66),
+              constraints: BoxConstraints(minHeight: height),
               child: Row(
                 children: [
                   const SizedBox(width: 16),
@@ -221,9 +225,9 @@ class _SwapButtonState extends State<_SwapButton> {
 
 /// The day and time of a trip. Null means right now.
 class WhenRow extends StatelessWidget {
-  const WhenRow({super.key, required this.leave, required this.onTap});
+  const WhenRow({super.key, required this.leave, required this.onDate, required this.onTime});
   final DateTime? leave;
-  final VoidCallback onTap;
+  final VoidCallback onDate, onTime;
 
   @override
   Widget build(BuildContext context) {
@@ -231,11 +235,11 @@ class WhenRow extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: _Box(icon: Ic.cal, label: 'Date', value: l == null ? 'Today' : dayLabel(l), onTap: onTap),
+          child: _Box(icon: Ic.cal, label: 'Date', value: l == null ? 'Today' : dayLabel(l), onTap: onDate),
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: _Box(icon: Ic.clock, label: 'Time', value: l == null ? 'Now' : clockLabel(l), onTap: onTap),
+          child: _Box(icon: Ic.clock, label: 'Time', value: l == null ? 'Now' : clockLabel(l), onTap: onTime),
         ),
       ],
     );
@@ -278,106 +282,4 @@ class _Box extends StatelessWidget {
       ],
     ),
   );
-}
-
-/// What was picked in the "when" sheet. [at] is null for right now.
-class Leaving {
-  const Leaving(this.at);
-  final DateTime? at;
-}
-
-/// One sheet for the day and the time. Null when it was closed.
-Future<Leaving?> askWhen(BuildContext context, DateTime? now) =>
-    showSheet<Leaving>(context, builder: (_) => _WhenSheet(now));
-
-class _WhenSheet extends StatefulWidget {
-  const _WhenSheet(this.start);
-  final DateTime? start;
-  @override
-  State<_WhenSheet> createState() => _WhenSheetState();
-}
-
-class _WhenSheetState extends State<_WhenSheet> {
-  static const _step = 5; // minutes
-
-  /// The next five-minute mark that is still ahead.
-  static DateTime _soon() {
-    final n = DateTime.now().add(const Duration(minutes: 10));
-    return DateTime(n.year, n.month, n.day, n.hour, n.minute - n.minute % _step + _step);
-  }
-
-  late DateTime? _at = widget.start == null || widget.start!.isBefore(DateTime.now()) ? null : widget.start;
-
-  static DateTime _day(DateTime t) => DateTime(t.year, t.month, t.day);
-
-  void _pickDay(DateTime? day) {
-    if (day == null) return setState(() => _at = null);
-    final time = _at ?? _soon();
-    var next = DateTime(day.year, day.month, day.day, time.hour, time.minute - time.minute % _step);
-    if (next.isBefore(DateTime.now())) next = _soon();
-    setState(() => _at = next);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c, soon = _soon(), first = _day(soon);
-    final last = _day(DateTime.now()).add(const Duration(days: kMaxDaysAhead));
-    final at = _at;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text('When are you leaving?', style: T.heading.copyWith(color: c.ink)),
-        const SizedBox(height: 18),
-        SizedBox(
-          height: 44,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            children: [
-              Chips<DateTime?>(
-                options: {
-                  null: 'Now',
-                  for (var d = first; !d.isAfter(last); d = DateTime(d.year, d.month, d.day + 1)) d: dayLabel(d),
-                },
-                value: at == null ? null : _day(at),
-                onChanged: _pickDay,
-              ),
-            ],
-          ),
-        ),
-        AnimatedSize(
-          duration: Motion.base,
-          curve: Motion.out,
-          alignment: Alignment.topCenter,
-          child: at == null
-              ? const SizedBox(width: double.infinity, height: 20)
-              : SizedBox(
-                  height: 204,
-                  child: CupertinoTheme(
-                    data: CupertinoThemeData(
-                      brightness: Brightness.light,
-                      textTheme: CupertinoTextThemeData(dateTimePickerTextStyle: T.of(23, 600, color: c.ink)),
-                    ),
-                    child: CupertinoDatePicker(
-                      key: ValueKey(_day(at)),
-                      mode: CupertinoDatePickerMode.time,
-                      minuteInterval: _step,
-                      initialDateTime: at,
-                      minimumDate: _day(at) == _day(soon) ? soon.subtract(const Duration(minutes: _step)) : null,
-                      onDateTimeChanged: (t) =>
-                          setState(() => _at = DateTime(at.year, at.month, at.day, t.hour, t.minute)),
-                    ),
-                  ),
-                ),
-        ),
-        const SizedBox(height: 6),
-        RButton(
-          at == null
-              ? 'Leave now'
-              : 'Leave ${dayLabel(at).toLowerCase().startsWith('to') ? dayLabel(at).toLowerCase() : dayLabel(at)} at ${clockLabel(at)}',
-          onTap: () => Navigator.pop(context, Leaving(_at)),
-        ),
-      ],
-    );
-  }
 }

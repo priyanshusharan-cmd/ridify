@@ -31,9 +31,15 @@ class DonePage extends StatelessWidget {
                     Positioned(
                       left: 0,
                       right: 0,
-                      top: -56,
+                      top: 0,
                       height: film,
-                      child: const LoopFilm('done', ratio: _ratio, label: 'A car driving into the mountains'),
+                      child: const LoopFilm(
+                        'done',
+                        rest: 'done-rest',
+                        ratio: _ratio,
+                        once: true,
+                        label: 'A car driving into the mountains',
+                      ),
                     ),
                     Positioned(
                       left: 0,
@@ -54,7 +60,7 @@ class DonePage extends StatelessWidget {
                     Positioned(
                       left: 0,
                       right: 0,
-                      top: film - 166,
+                      top: film - 110,
                       height: 111,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
@@ -86,7 +92,7 @@ class DonePage extends StatelessWidget {
                       ),
                     ),
                     Padding(
-                      padding: EdgeInsets.fromLTRB(16, film - 92, 16, 24),
+                      padding: EdgeInsets.fromLTRB(16, film - 34, 16, 24),
                       child: Arrive(
                         delay: const Duration(milliseconds: 140),
                         from: 28,
@@ -126,14 +132,4 @@ class Fact extends StatelessWidget {
       ),
     ],
   );
-}
-
-/// "1 h 12 min"
-String lasted(int minutes) =>
-    minutes < 60 ? '$minutes min' : '${minutes ~/ 60} h${minutes % 60 == 0 ? '' : ' ${minutes % 60} min'}';
-
-/// Whole minutes between two server times, or null when one is missing.
-int? minutesBetween(Object? from, Object? to) {
-  final a = DateTime.tryParse('$from'), b = DateTime.tryParse('$to');
-  return a == null || b == null ? null : b.difference(a).inMinutes.clamp(0, 100000);
 }

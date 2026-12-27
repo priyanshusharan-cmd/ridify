@@ -1,3 +1,8 @@
+import 'dart:convert';
+import 'package:ridify/ui/road_map.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:typed_data';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,14 +93,14 @@ void main() {
     await withServer(
       () async {
         await show(tester, RequestsScreen(ride: RideView(r), myName: 'Me', myEmail: me));
-        expect(find.text('1 person wants to join'), findsOneWidget);
+        expect(find.text('1 new'), findsOneWidget);
         expect(find.text('₹100'), findsOneWidget);
-        expect(find.text('Get ready to go'), findsNothing);
+        expect(find.text('Start ride'), findsNothing);
         await tester.tap(find.text('Accept'));
         await settle(tester);
         expect(calls, ['/api/rides/accept/r1/a@t.in']);
         expect(find.text('Riding with you'), findsOneWidget);
-        expect(find.text('Get ready to go'), findsOneWidget);
+        expect(find.text('Start ride'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await close(tester);
       },
@@ -312,19 +317,55 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('the map is OpenStreetMap, and says so', (tester) async {
-    late TileLayer tiles;
-    await tester.pumpWidget(
-      Builder(
-        builder: (context) {
-          tiles = (const MapTiles().build(context) as ColorFiltered).child! as TileLayer;
-          return const SizedBox();
-        },
-      ),
-    );
-    expect(tiles.urlTemplate, 'https://tile.openstreetmap.org/{z}/{x}/{y}.png');
-    await tester.pumpWidget(const MaterialApp(home: MapCredit()));
-    expect(find.text('© OpenStreetMap'), findsOneWidget);
+  testWidgets('without road data the map falls back to OpenStreetMap, and says whose it is', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await withServer(() async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: FlutterMap(
+            options: MapOptions(initialCenter: LatLng(28.6, 77.2)),
+            children: [MapTiles(), MapCredit()],
+          ),
+        ),
+      );
+      await settle(tester);
+      final tiles = tester.widget<TileLayer>(find.byType(TileLayer));
+      expect(tiles.urlTemplate, 'https://tile.openstreetmap.org/{z}/{x}/{y}.png');
+      expect(find.text('© OpenMapTiles © OpenStreetMap'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    }, (_) async => http.Response('', 404));
+    while (tester.takeException() != null) {} // the picture tiles have nowhere to come from
+  });
+
+  test('map data is read into roads and names', () {
+    // A tiny map piece: one primary road and one suburb
+    List<int> number(int n) => n < 128 ? [n] : [n & 127 | 128, ...number(n >> 7)];
+    List<int> part(int field, List<int> body) => [...number(field << 3 | 2), ...number(body.length), ...body];
+    List<int> text(int field, String s) => part(field, utf8.encode(s));
+    List<int> layer(String name, List<String> keys, List<String> values, List<int> feature) => part(3, [
+      ...text(1, name),
+      ...part(2, feature),
+      for (final k in keys) ...text(3, k),
+      for (final v in values) ...part(4, text(1, v)),
+      ...number(5 << 3), ...number(4096),
+    ]);
+    List<int> shape(List<int> tags, int type, List<int> path) => [
+      ...part(2, tags),
+      ...number(3 << 3), ...number(type),
+      ...part(4, [for (final n in path) ...number(n)]),
+    ];
+    int zig(int n) => n << 1 ^ (n >> 31);
+    final piece = Uint8List.fromList([
+      ...layer('transportation', ['class'], ['primary'], shape([0, 0], 2, [9, zig(100), zig(200), 10, zig(50), zig(-20)])),
+      ...layer('place', ['class', 'name'], ['suburb', 'Saket'], shape([0, 0, 1, 1], 1, [9, zig(2048), zig(1024)])),
+      ...layer('poi', ['class'], ['bench'], shape([0, 0], 1, [9, zig(1), zig(1)])),
+    ]);
+    final raw = readMapPiece(piece, 1, 1, 0);
+    expect(raw.lines.single, [100, 200, 150, 180]);
+    expect(raw.names.single.$1, 'Saket');
+    expect((raw.names.single.$2, raw.names.single.$3), (.75, .125));
+    expect(readMapPiece(Uint8List.fromList(gzip.encode(piece)), 1, 1, 0).lines.single, [100, 200, 150, 180]);
   });
 
   test('the road ahead gets shorter as the car drives, and notices a wrong turn', () {

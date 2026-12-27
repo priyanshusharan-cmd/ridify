@@ -320,7 +320,11 @@ class _ResultsScreenState extends State<ResultsScreen> {
     return Column(
       key: const ValueKey('results'),
       children: [
-        TopBar(title: q.to.name, sub: 'From ${q.from.name}, ${q.when}, ${q.seats} seat${q.seats == 1 ? '' : 's'}'),
+        TopBar(
+          title: q.to.name,
+          subLines: 2,
+          sub: 'From ${q.from.name}, ${q.when}, ${q.seats}\u00A0seat${q.seats == 1 ? '' : 's'}',
+        ),
         Padding(
           padding: const EdgeInsets.only(left: kGutter, right: kGutter, bottom: 12),
           child: Row(
@@ -376,17 +380,16 @@ class _ResultsScreenState extends State<ResultsScreen> {
                       child: SoftList(
                         // Another order or filter is another list, not a shuffle
                         key: ValueKey('$_vehicle$_route$_cheapFirst'),
+                        gap: 12,
                         children: [
                           for (final (i, r) in rides.indexed)
-                            Padding(
+                            _RideCard(
+                              r,
                               key: ValueKey(r['_id']),
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: _RideCard(
-                                r,
-                                first: i == 0,
-                                busy: _booking == r['_id'].toString(),
-                                onBook: _booking != null && _booking != r['_id'].toString() ? null : () => _book(r),
-                              ),
+                              first: i == 0,
+                              seats: q.seats,
+                              busy: _booking == r['_id'].toString(),
+                              onBook: _booking != null && _booking != r['_id'].toString() ? null : () => _book(r),
                             ),
                         ],
                       ),
@@ -455,7 +458,7 @@ class RouteOption extends StatelessWidget {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: on ? c.accent : c.bg,
-                border: Border.all(color: on ? c.accent : c.lineStrong, width: 2),
+                border: Border.all(color: on ? c.accent : c.sub, width: 2),
               ),
               child: AnimatedOpacity(
                 opacity: on ? 1 : 0,
@@ -471,8 +474,16 @@ class RouteOption extends StatelessWidget {
 }
 
 class _RideCard extends StatelessWidget {
-  const _RideCard(this.raw, {required this.first, required this.busy, required this.onBook});
+  const _RideCard(
+    this.raw, {
+    super.key,
+    required this.seats,
+    required this.first,
+    required this.busy,
+    required this.onBook,
+  });
   final Map<String, dynamic> raw;
+  final int seats;
   final bool first, busy;
   final VoidCallback? onBook;
 
@@ -480,6 +491,7 @@ class _RideCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c, r = RideView(raw), leaves = r.leaves;
     final fare = (raw['computedFare'] ?? raw['fare'] ?? 0) as num;
+    final km = (raw['computedDistance'] as num?) ?? r.distance;
     final left = ((raw['computedSeatsLeft'] as num?)?.toInt() ?? r.freeSeats).clamp(0, 99);
     final bike = r.vehicle == 'Bike';
     final day = leaves == null ? 'Today' : dayLabel(leaves);
@@ -527,9 +539,11 @@ class _RideCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        day == 'Today'
-                            ? RouteKind.of(r.route).title
-                            : '$day, ${RouteKind.of(r.route).title.toLowerCase()}',
+                        [
+                          if (day != 'Today') day,
+                          day == 'Today' ? RouteKind.of(r.route).title : RouteKind.of(r.route).title.toLowerCase(),
+                          if (km > 0) '${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
+                        ].join(', '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: T.note.copyWith(color: c.sub),
@@ -538,10 +552,20 @@ class _RideCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  rupees(fare),
-                  semanticsLabel: '${fare.round()} rupees a seat',
-                  style: T.figure(28, color: c.ink),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      rupees(fare),
+                      semanticsLabel: '${fare.round()} rupees a seat',
+                      style: T.figure(28, color: c.ink),
+                    ),
+                    if (seats > 1) ...[
+                      const SizedBox(height: 2),
+                      Text('a seat', style: T.small.copyWith(color: c.sub)),
+                    ],
+                  ],
                 ),
               ],
             ),
@@ -849,10 +873,9 @@ class _None extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(30, 6, 30, 20),
           child: Column(
             children: [
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: T.heading.copyWith(color: c.ink),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(title, style: T.of(31, 750, color: c.ink, height: 1.12, track: -.03)),
               ),
               const SizedBox(height: 10),
               Text(

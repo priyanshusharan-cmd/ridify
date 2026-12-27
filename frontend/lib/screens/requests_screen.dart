@@ -7,9 +7,12 @@ import '../ui/controls.dart';
 import '../ui/icons.dart';
 import '../ui/motion.dart';
 import '../ui/pieces.dart';
+import '../ui/press.dart';
 import '../ui/refresh.dart';
+import '../ui/route_art.dart';
 import '../ui/toast.dart';
 import '../ui/tokens.dart';
+import 'live_panels.dart' show SeatsLine;
 import 'live_tracking_screen.dart';
 
 /// The driver's first step: who wants to join, and who already has a seat.
@@ -82,29 +85,7 @@ class _RequestsScreenState extends State<RequestsScreen> {
   }
 
   Future<void> _more() async {
-    final joined = _ride.riders.isNotEmpty;
-    final cancel = await showSheet<bool>(
-      context,
-      builder: (ctx) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(joined ? 'This ride has riders' : 'Cancel this ride?', style: T.heading.copyWith(color: ctx.c.ink)),
-          const SizedBox(height: 8),
-          Text(
-            joined
-                ? 'You can’t cancel while someone has a seat. Remove your riders first, on the next screen.'
-                : 'It disappears for everyone, and people who asked to join are told.',
-            style: T.of(16, 450, color: ctx.c.sub, height: 1.4),
-          ),
-          const SizedBox(height: 22),
-          if (!joined) ...[
-            RButton('Cancel ride', look: Look.danger, onTap: () => Navigator.pop(ctx, true)),
-            const SizedBox(height: 10),
-          ],
-          RButton('Keep it', look: joined ? Look.main : Look.outline, onTap: () => Navigator.pop(ctx)),
-        ],
-      ),
-    );
+    final cancel = await askToCancel(context, _ride, hint: 'Remove your riders first, on the next screen.');
     if (cancel != true || !mounted) return;
     setState(() => _cancelling = true);
     try {
@@ -121,17 +102,24 @@ class _RequestsScreenState extends State<RequestsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.c, r = _ride, leaves = r.leaves;
+    final c = context.c, r = _ride;
     final asking = r.requests, riding = r.riders;
-    final when = leaves == null ? '' : '${dayLabel(leaves)} at ${clockLabel(leaves)}, ';
     return Scaffold(
       body: Column(
         children: [
           TopBar(
-            title: '',
+            title: 'Ride detail',
             trailing: _cancelling
                 ? const Dots()
-                : RoundButton(Ic.more, label: 'More, including cancel ride', onTap: _more),
+                : Pressable(
+                    onTap: _more,
+                    child: SizedBox(
+                      height: 46,
+                      child: Center(
+                        child: Text('Cancel ride', style: T.of(16.5, 700, color: c.bad)),
+                      ),
+                    ),
+                  ),
           ),
           Expanded(
             child: RefreshPage(
@@ -139,16 +127,8 @@ class _RequestsScreenState extends State<RequestsScreen> {
               what: 'requests',
               slivers: [
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                  sliver: SliverList.list(
-                    children: [
-                      Text('To ${placeName(r.toFor(widget.myEmail))}', style: T.title.copyWith(color: c.ink)),
-                      const SizedBox(height: 6),
-                      Text('$when${rupees(r.fare)} a seat', style: T.body.copyWith(color: c.sub)),
-                      const SizedBox(height: 2),
-                      Text('From ${placeName(r.fromFor(widget.myEmail))}', style: T.body.copyWith(color: c.sub)),
-                    ],
-                  ),
+                  padding: const EdgeInsets.fromLTRB(kGutter, 0, kGutter, 18),
+                  sliver: SliverToBoxAdapter(child: _About(r, me: widget.myEmail)),
                 ),
                 if (asking.isEmpty && riding.isEmpty)
                   const SliverFillRemaining(
@@ -174,11 +154,7 @@ class _RequestsScreenState extends State<RequestsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               if (asking.isNotEmpty) ...[
-                                SectionTitle(
-                                  asking.length == 1
-                                      ? '1 person wants to join'
-                                      : '${asking.length} people want to join',
-                                ),
+                                SectionTitle('Requests', trailing: Pill('${asking.length} new')),
                                 const SizedBox(height: 12),
                                 for (final e in asking)
                                   Padding(
@@ -209,7 +185,7 @@ class _RequestsScreenState extends State<RequestsScreen> {
                                       PersonRow(
                                         name: p.name,
                                         verified: p.verified,
-                                        detail: '${placeName(p.from)} to ${placeName(p.to)}',
+                                        detail: _trip(p, r),
                                         trailing: Text(rupees(p.fare), style: T.figure(22, color: c.ink)),
                                       ),
                                   ],
@@ -231,7 +207,7 @@ class _RequestsScreenState extends State<RequestsScreen> {
                 ? const SizedBox(width: double.infinity)
                 : Foot(
                     child: RButton(
-                      'Get ready to go',
+                      'Start ride',
                       look: asking.isEmpty ? Look.main : Look.quiet,
                       onTap: () => Navigator.push(
                         context,
@@ -255,8 +231,96 @@ class _RequestsScreenState extends State<RequestsScreen> {
 }
 
 /// One person asking for a seat.
+/// The ride itself: when, where, how, and how full it is.
+class _About extends StatelessWidget {
+  const _About(this.ride, {required this.me});
+  final RideView ride;
+  final String me;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c, r = ride, kind = RouteKind.of(r.route);
+    return RCard(
+      padding: const EdgeInsets.fromLTRB(17, 13, 16, 0),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    BigTime(r.leaves, today: true),
+                    const SizedBox(height: 9),
+                    TripLine(from: placeName(r.fromFor(me)), to: placeName(r.toFor(me)), gap: 5),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Image.asset(
+                'assets/cars/${r.vehicle == 'Bike' ? 'bike' : (r.vehicle == 'SUV' ? 'suv' : 'sedan')}.webp',
+                width: 136,
+                height: 92,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.medium,
+                excludeFromSemantics: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Line(),
+          SizedBox(
+            height: 62,
+            child: Row(
+              children: [
+                RouteArt(kind, color: c.ink, width: 54),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        kind.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: T.of(16, 650, color: c.ink, height: 1.2),
+                      ),
+                      Text(
+                        '${rupees(r.fare)} a seat',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: T.small.copyWith(color: c.sub),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  flex: 2,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: SeatsLine(filled: r.takenSeats, total: r.totalSeats, text: '${r.takenSeats} of ${r.totalSeats} taken'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Ask extends StatelessWidget {
-  const _Ask(this.who, {required this.full, required this.accepting, required this.declining, required this.onAnswer});
+  const _Ask(
+    this.who, {
+    required this.full,
+    required this.accepting,
+    required this.declining,
+    required this.onAnswer,
+  });
   final Rider who;
   final bool full, accepting, declining;
   final ValueChanged<bool> onAnswer;
@@ -272,23 +336,31 @@ class _Ask extends StatelessWidget {
           PersonRow(
             name: who.name,
             verified: who.verified,
+            avatar: 48,
+            height: 74,
             detail:
                 '${who.seats} seat${who.seats == 1 ? '' : 's'}${who.distance > 0 ? ', ${who.distance.toStringAsFixed(1)} km' : ''}',
             trailing: Text(rupees(who.fare), style: T.figure(28, color: c.ink)),
           ),
-          TripLine(from: placeName(who.from), to: placeName(who.to), size: 16, gap: 9),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(color: c.soft, borderRadius: BorderRadius.circular(Corner.control)),
+            child: TripLine(from: placeName(who.from), to: placeName(who.to), size: 16.5, gap: 4),
+          ),
           if (full) ...[
             const SizedBox(height: 12),
             Text('Not enough seats left for this request.', style: T.note.copyWith(color: c.bad)),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 13),
           Row(
             children: [
               Expanded(
                 child: RButton(
                   'Decline',
                   look: Look.outline,
-                  height: 50,
+                  ink: c.bad,
+                  height: 52,
                   busy: declining,
                   onTap: accepting ? null : () => onAnswer(false),
                 ),
@@ -297,7 +369,7 @@ class _Ask extends StatelessWidget {
               Expanded(
                 child: RButton(
                   'Accept',
-                  height: 50,
+                  height: 52,
                   busy: accepting,
                   onTap: declining || full ? null : () => onAnswer(true),
                 ),
@@ -308,4 +380,42 @@ class _Ask extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Makes sure the driver wants to call the ride off. True means yes.
+Future<bool?> askToCancel(BuildContext context, RideView ride, {required String hint}) {
+  final joined = ride.riders.isNotEmpty;
+  return showSheet<bool>(
+    context,
+    builder: (ctx) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(joined ? 'This ride has riders' : 'Cancel this ride?', style: T.heading.copyWith(color: ctx.c.ink)),
+        const SizedBox(height: 8),
+        Text(
+          joined
+              ? 'You can’t cancel while someone has a seat. $hint'
+              : 'It disappears for everyone, and people who asked to join are told.',
+          style: T.of(16, 450, color: ctx.c.sub, height: 1.4),
+        ),
+        const SizedBox(height: 22),
+        if (!joined) ...[
+          RButton('Cancel ride', look: Look.danger, onTap: () => Navigator.pop(ctx, true)),
+          const SizedBox(height: 10),
+        ],
+        RButton('Keep it', look: joined ? Look.main : Look.outline, onTap: () => Navigator.pop(ctx)),
+      ],
+    ),
+  );
+}
+
+/// "2 seats, full trip", or the part of the way someone rides along.
+String _trip(Rider who, RideView ride) {
+  final from = placeName(who.from), to = placeName(who.to);
+  final whole =
+      from == placeName(ride.raw['pickupLocation']?.toString() ?? '') &&
+      to == placeName(ride.raw['destination']?.toString() ?? '');
+  final way = whole ? 'full trip' : '$from to $to';
+  if (who.seats > 1) return '${who.seats} seats, $way';
+  return whole ? 'Full trip' : way;
 }

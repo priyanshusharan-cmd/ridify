@@ -101,8 +101,9 @@ class Swap extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedSwitcher(
     duration: duration,
-    switchInCurve: Motion.out,
-    switchOutCurve: Curves.easeOut,
+    // One after the other: two words on top of each other can't be read
+    switchInCurve: const Interval(.35, 1, curve: Motion.out),
+    switchOutCurve: const Interval(.6, 1),
     layoutBuilder: (now, before) => Stack(alignment: alignment, children: [...before, ?now]),
     child: child,
   );

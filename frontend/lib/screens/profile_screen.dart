@@ -227,7 +227,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   _Field(Ic.user, 'Name', _name, onTap: () => _edit(name: true)),
                   _Field(Ic.cake, 'Age', _age.isEmpty ? 'Not set' : _age, onTap: () => _edit(name: false)),
                   _Field(Ic.mail, 'Email', widget.userEmail),
-                  _Field(Ic.lock, 'Password', 'Change your password', onTap: _password),
+                  _Field(Ic.lock, 'Password', '••••••••', onTap: _password),
                 ],
               ),
               const SizedBox(height: 12),
@@ -236,7 +236,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   if (widget.isAdmin)
                     _Action(
                       Ic.shield,
-                      'Admin',
+                      'Admin panel',
                       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminPanelScreen())),
                     ),
                   _Action(Ic.logout, 'Log out', busy: _leaving, onTap: _logOut),
@@ -321,7 +321,7 @@ class _Action extends StatelessWidget {
             Expanded(
               child: Text(text, style: T.of(17, 650, color: ink)),
             ),
-            if (busy) const Dots(size: 6) else if (!danger) RIcon(Ic.fwd, size: 18, color: c.sub),
+            if (busy) const Dots(size: 6) else if (!danger) RIcon(Ic.right, size: 18, color: c.sub, weight: 2.2),
           ],
         ),
       ),
@@ -541,36 +541,33 @@ class _VerifySheetState extends State<_VerifySheet> {
           radius: Corner.card,
           scale: .985,
           label: _photo == null ? 'Choose a photo' : 'Choose another photo',
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(Corner.card),
-            child: Container(
-              height: 176,
-              color: c.soft,
-              foregroundDecoration: _photo == null
-                  ? BoxDecoration(
-                      borderRadius: BorderRadius.circular(Corner.card),
-                      border: Border.all(color: c.lineStrong, width: 1.5),
-                    )
-                  : null,
-              child: Swap(
-                child: _photo == null
-                    ? Column(
-                        key: const ValueKey('none'),
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          RIcon(Ic.image, size: 30, color: c.ink),
-                          const SizedBox(height: 12),
-                          Text('Choose a photo', style: T.strong.copyWith(color: c.ink)),
-                          Text('From your gallery', style: T.note.copyWith(color: c.sub)),
-                        ],
-                      )
-                    : Image.memory(
-                        _photo!,
-                        key: ValueKey(_photo.hashCode),
-                        width: double.infinity,
-                        height: 176,
-                        fit: BoxFit.cover,
-                      ),
+          child: CustomPaint(
+            foregroundPainter: _photo == null ? _Dashes(c.sub) : null,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(Corner.card),
+              child: Container(
+                height: 176,
+                color: c.soft,
+                child: Swap(
+                  child: _photo == null
+                      ? Column(
+                          key: const ValueKey('none'),
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            RIcon(Ic.image, size: 30, color: c.ink),
+                            const SizedBox(height: 12),
+                            Text('Choose a photo', style: T.strong.copyWith(color: c.ink)),
+                            Text('From your gallery', style: T.note.copyWith(color: c.sub)),
+                          ],
+                        )
+                      : Image.memory(
+                          _photo!,
+                          key: ValueKey(_photo.hashCode),
+                          width: double.infinity,
+                          height: 176,
+                          fit: BoxFit.cover,
+                        ),
+                ),
               ),
             ),
           ),
@@ -592,4 +589,29 @@ class _VerifySheetState extends State<_VerifySheet> {
       ],
     );
   }
+}
+
+/// A dashed outline: something goes here.
+class _Dashes extends CustomPainter {
+  _Dashes(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final line = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final edge = Path()
+      ..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(.75), const Radius.circular(Corner.card)));
+    for (final m in edge.computeMetrics()) {
+      final step = m.length / (m.length / 8).round();
+      for (var d = 0.0; d < m.length - .1; d += step) {
+        canvas.drawPath(m.extractPath(d, d + step * .6), line);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Dashes old) => old.color != color;
 }

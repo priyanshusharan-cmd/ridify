@@ -135,6 +135,7 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
     MountainFilm.instance.load(calm: calm);
     // Covered by another page: the film rests too
     MountainFilm.instance.covered = !TickerMode.valuesOf(context).enabled;
+    MountainFilm.instance.typing = MediaQuery.viewInsetsOf(context).bottom > 80;
   }
 
   Future<void> _open() async {
