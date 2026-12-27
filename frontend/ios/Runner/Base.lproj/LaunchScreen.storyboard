@@ -31,6 +31,6 @@
         </scene>
     </scenes>
     <resources>
-        <image name="LaunchLogo" width="112" height="112"/>
+        <image name="LaunchLogo" width="168" height="129"/>
     </resources>
 </document>
