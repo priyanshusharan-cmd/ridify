@@ -1,6 +1,6 @@
 # Ridify privacy policy
 
-_Last updated: 23 December 2026_
+_Last updated: 27 December 2026_
 
 This policy covers Ridify, an app for sharing rides, with a server that stores accounts and rides. It says what is collected, why, where it goes and how to delete it.
 
@@ -60,6 +60,8 @@ Nothing else is collected on purpose. Data is never sold, and never used for adv
 | MongoDB | Stores the database | [Read it](https://www.mongodb.com/legal/privacy/privacy-policy) |
 | EmailJS | Receives your email address to deliver codes | [Read it](https://www.emailjs.com/legal/privacy-policy/) |
 | Google Apps Script and Drive | Stores ID documents | [Read it](https://policies.google.com/privacy) |
+| OpenFreeMap | Sends the road data for the map. It receives your IP address and the map area you look at. | [Read it](https://openfreemap.org/privacy/) |
+| Open-Meteo | Sends the weather. It receives your IP address and the place the weather is for. | [Read it](https://open-meteo.com/en/terms) |
 | OpenStreetMap: map tiles and Nominatim | Receives your IP address, the map area you look at and the places you search for | [Read it](https://osmfoundation.org/wiki/Privacy_Policy) |
 | OSRM | Receives the start and end of a route | [Read it](https://project-osrm.org/) |
 

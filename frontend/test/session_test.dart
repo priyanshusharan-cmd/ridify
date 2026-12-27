@@ -87,7 +87,9 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
-    final client = MockClient((req) async => reply(401, {'error': 'Invalid OTP.'}));
+    final client = MockClient(
+      (req) async => req.url.path == '/health' ? reply(200, {}) : reply(401, {'error': 'Invalid OTP.'}),
+    );
     await http.runWithClient(() async {
       await tester.pumpWidget(MaterialApp(navigatorKey: navigatorKey, theme: ridifyTheme(), home: RootScreen.page()));
       await settle(tester, 3);

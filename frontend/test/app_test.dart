@@ -42,6 +42,36 @@ void main() {
     }, () => MockClient((_) async => http.Response('{}', 200)));
   });
 
+  testWidgets('the splash waits for a sleeping server, then goes on by itself', (tester) async {
+    var awake = false, reachable = true;
+    await http.runWithClient(
+      () async {
+        await start(tester);
+        await settle(tester, 30);
+        expect(find.text('Connecting to server'), findsOneWidget);
+        expect(find.text('Welcome back'), findsNothing);
+        await settle(tester, 400); // Render can take most of a minute
+        expect(find.text('Waking up the server'), findsOneWidget);
+        expect(find.text('Try again'), findsNothing);
+        reachable = false; // no internet
+        await settle(tester, 80);
+        expect(find.text('Can’t reach the server.'), findsOneWidget);
+        expect(find.text('Try again'), findsOneWidget);
+        expect(find.text('Welcome back'), findsNothing);
+        reachable = awake = true;
+        await tester.tap(find.text('Try again'));
+        await settle(tester, 20);
+        expect(find.text('Welcome back'), findsOneWidget);
+        expect(find.text('Connecting to server'), findsNothing);
+        await close(tester);
+      },
+      () => MockClient((req) async {
+        if (!reachable) throw http.ClientException('no route to host');
+        return http.Response('{}', awake ? 200 : 502);
+      }),
+    );
+  });
+
   testWidgets('after logging in, the keyboard does not throw you back to Home', (tester) async {
     await http.runWithClient(
       () async {

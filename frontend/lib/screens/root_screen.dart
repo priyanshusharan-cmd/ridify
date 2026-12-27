@@ -7,8 +7,10 @@ import '../main.dart';
 import '../services/config_service.dart';
 import '../services/health_service.dart';
 import '../services/token_service.dart';
+import '../ui/controls.dart';
 import '../ui/film.dart';
 import '../ui/motion.dart';
+import '../ui/press.dart';
 import '../ui/tokens.dart';
 import 'auth_form.dart';
 import 'home_screen.dart';
@@ -123,6 +125,9 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
 
   bool _shown = false;
 
+  /// What the splash says about the server, if it takes longer than the splash.
+  _Server _server = _Server.fine;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -141,10 +146,9 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
   }
 
   Future<void> _open() async {
-    unawaited(ConfigService.fetchConfig());
-    // Wakes the server while the splash plays. Nobody waits for it: log in and
-    // home show their own message if it can't be reached.
-    unawaited(HealthService().pingServer());
+    // Render puts the server to sleep. The splash wakes it and waits for it,
+    // so log in and home work the moment they open.
+    var awake = HealthService().waitUntilAwake();
     final started = DateTime.now();
     final account = await Account.saved();
     if (account == null) {
@@ -154,9 +158,35 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
     final left = const Duration(milliseconds: 1700) - DateTime.now().difference(started);
     if (left > Duration.zero) await Future<void>.delayed(left);
     if (!mounted) return;
+    while (true) {
+      BackendStatus? status;
+      final slow = Timer(const Duration(milliseconds: 250), () => _say(_Server.connecting));
+      final asleep = Timer(const Duration(seconds: 6), () => _say(_Server.waking));
+      status = await awake;
+      slow.cancel();
+      asleep.cancel();
+      if (!mounted) return;
+      if (status == BackendStatus.up) break;
+      _say(status == BackendStatus.unreachable ? _Server.away : _Server.trouble);
+      // Tries again on a tap, and by itself: the internet may be back
+      final again = _again = Completer<void>();
+      await again.future.timeout(const Duration(seconds: 8), onTimeout: () {});
+      if (!mounted) return;
+      _say(_Server.connecting);
+      awake = HealthService().waitUntilAwake();
+    }
+    _say(_Server.fine);
+    unawaited(ConfigService.fetchConfig());
     _warm = false;
     _account = account;
     _go(account == null ? Stage.login : Stage.home);
+  }
+
+  /// Done when someone taps Try again.
+  Completer<void>? _again;
+
+  void _say(_Server now) {
+    if (mounted && _server != now) setState(() => _server = now);
   }
 
   void _go(Stage next) {
@@ -348,6 +378,16 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
                     },
                   ),
                 ),
+                Positioned(
+                  key: const ValueKey('server'),
+                  left: 26,
+                  right: 16,
+                  top: _pose(Stage.splash, screen, safe).word.dy + 126,
+                  child: _ServerNote(
+                    _stage == Stage.splash ? _server : _Server.fine,
+                    onAgain: () => _again?.isCompleted == false ? _again!.complete() : null,
+                  ),
+                ),
                 if (_stage == Stage.login ||
                     _stage == Stage.signup ||
                     (_from != Stage.splash && _from != Stage.home && _move.isAnimating))
@@ -379,6 +419,74 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
           ),
         ),
       ),
+    );
+  }
+}
+
+/// How reaching the server is going.
+enum _Server { fine, connecting, waking, away, trouble }
+
+/// A small line under the slogan while the server isn't there yet.
+class _ServerNote extends StatelessWidget {
+  const _ServerNote(this.now, {required this.onAgain});
+  final _Server now;
+  final VoidCallback onAgain;
+
+  @override
+  Widget build(BuildContext context) {
+    const ink = Color(0xFF1A1A1A);
+    final stuck = now == _Server.away || now == _Server.trouble;
+    final style = T.of(16, 550, color: ink, height: 1.3);
+    final text = switch (now) {
+      _Server.fine => '',
+      _Server.connecting => 'Connecting to server',
+      _Server.waking => 'Waking up the server',
+      _Server.away => 'Can’t reach the server.',
+      _Server.trouble => 'The server isn’t ready yet.',
+    };
+    return AnimatedSwitcher(
+      duration: Motion.base,
+      layoutBuilder: (child, old) => Stack(alignment: Alignment.centerLeft, children: [...old, ?child]),
+      child: now == _Server.fine
+          ? const SizedBox(height: 48)
+          : Semantics(
+              key: ValueKey(now),
+              liveRegion: true,
+              child: SizedBox(
+                height: 48,
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+                    ),
+                    if (stuck)
+                      Pressable(
+                        onTap: onAgain,
+                        label: 'Try again',
+                        child: Container(
+                          height: 48,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          alignment: Alignment.center,
+                          child: Text(
+                            'Try again',
+                            style: style.copyWith(
+                              fontVariations: const [FontVariation('wght', 700)],
+                              fontWeight: FontWeight.w700,
+                              decoration: TextDecoration.underline,
+                              decorationColor: ink,
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      const Padding(
+                        padding: EdgeInsets.only(left: 10, top: 2),
+                        child: Dots(color: ink, size: 6),
+                      ),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }

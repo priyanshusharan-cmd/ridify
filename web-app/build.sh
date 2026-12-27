@@ -25,6 +25,9 @@ fi
 build_dir="$(mktemp -d "${TMPDIR:-/tmp}/ridify-web.XXXXXX")"
 trap 'rm -rf "$build_dir"' EXIT
 cp -R "$repo_dir/frontend/lib" "$repo_dir/frontend/assets" "$build_dir/"
+# Not every browser plays the films of the phone app, so the site has its own
+# copies in a format that all of them know.
+cp "$web_dir/film/"*.mp4 "$build_dir/assets/film/"
 cp "$repo_dir/frontend/pubspec.yaml" "$repo_dir/frontend/pubspec.lock" "$build_dir/"
 cp -R "$web_dir/web" "$build_dir/web"
 cp -R "$repo_dir/frontend/web/icons" "$build_dir/web/icons"
@@ -35,8 +38,7 @@ printf 'BACKEND_URL=%s\n' "$BACKEND_URL" > "$build_dir/.env"
 
 cd "$build_dir"
 "$flutter_bin" pub get --enforce-lockfile
-sdk_root="$(node -e 'const fs=require("fs"),p=require("path");process.stdout.write(p.dirname(p.dirname(fs.realpathSync(process.argv[1]))))' "$flutter_bin")"
-RIDIFY_TEST_FONT="$sdk_root/bin/cache/artifacts/material_fonts/Roboto-Regular.ttf" "$flutter_bin" test --no-pub
+"$flutter_bin" test --no-pub
 "$flutter_bin" build web --release --no-pub --no-web-resources-cdn \
   --dart-define="BACKEND_URL=$BACKEND_URL"
 # Publish only successful builds, with no source, private env, or native files.

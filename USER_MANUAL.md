@@ -1,14 +1,14 @@
 <div align="center">
 
-<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/hero-light.svg"/><img src="assets/manual/hero.svg" alt="Ridify — Comprehensive User Manual, version 1.0" width="100%"/></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/manual/hero-light.svg"/><img src="assets/manual/hero.svg" alt="Ridify — Comprehensive User Manual, version 2.0" width="100%"/></picture>
 
 <br/>
 
 [![Back to README](https://img.shields.io/badge/←_BACK_TO-README-000000?style=for-the-badge&logo=github&logoColor=white&labelColor=1E1E1E)](README.md)
 [![Live Demo](https://img.shields.io/badge/LIVE_DEMO-ridify.onrender.com-000000?style=for-the-badge&logo=render&logoColor=white&labelColor=1E1E1E)](https://ridify.onrender.com)
-[![Version](https://img.shields.io/badge/MANUAL-v1.0_·_July_2026-000000?style=for-the-badge&labelColor=1E1E1E)](#appendix-i-version-history)
+[![Version](https://img.shields.io/badge/MANUAL-v2.0_·_December_2026-000000?style=for-the-badge&labelColor=1E1E1E)](#appendix-i-version-history)
 
-**Ridify — Comprehensive User Manual** · Version 1.0 · July 2026<br/>
+**Ridify — Comprehensive User Manual** · Version 2.0 · December 2026<br/>
 <sub>Real-time peer-to-peer ride-sharing & cost-splitting — built for everyone.</sub>
 
 <a href="#part-i-quick-start-guide-5-minutes"><b>Quick start</b></a> &nbsp;·&nbsp; <a href="#part-ii-detailed-user-guide"><b>User guide</b></a> &nbsp;·&nbsp; <a href="#part-iii-riders-handbook"><b>Rider's handbook</b></a> &nbsp;·&nbsp; <a href="#part-iv-drivers-handbook"><b>Driver's handbook</b></a> &nbsp;·&nbsp; <a href="#part-v-communication--social"><b>Chat &amp; social</b></a> &nbsp;·&nbsp; <a href="#part-vi-administration"><b>Administration</b></a> &nbsp;·&nbsp; <a href="#part-vii-technical-deep-dive"><b>Technical deep dive</b></a> &nbsp;·&nbsp; <a href="#part-viii-policies--legal"><b>Policies &amp; legal</b></a> &nbsp;·&nbsp; <a href="#part-ix-reference"><b>Reference</b></a>
@@ -20,7 +20,7 @@
 > [!NOTE]
 > **About this manual**
 >
-> This document is the single authoritative reference for every feature, workflow, and technical detail in the Ridify application. It is structured so that **casual users** can jump straight to the [Quick-Start Guide](#part-i-quick-start-guide-5-minutes) and start using the app immediately, while **power users, developers, and administrators** can find exhaustive technical detail in the later parts.<br><br>Screenshots referenced throughout correspond to both **Light** and **Dark** theme variants.
+> This document is the single authoritative reference for every feature, workflow, and technical detail in the Ridify application. It is structured so that **casual users** can jump straight to the [Quick-Start Guide](#part-i-quick-start-guide-5-minutes) and start using the app immediately, while **power users, developers, and administrators** can find exhaustive technical detail in the later parts.<br><br>The pictures show version 2.0 on an iPhone 18 Pro. For version 1, read [this manual on the `main` branch](https://github.com/priyanshusharan-cmd/ridify/blob/main/USER_MANUAL.md).
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
@@ -61,8 +61,8 @@
 
 ### Part V — Communication & Social
 17. [In-App Chat System](#chapter-16-in-app-chat-system)
-18. [Activity Feed & Ride History](#chapter-17-activity-feed--ride-history)
-19. [Co-Passengers & Community](#chapter-18-co-passengers--community)
+18. [Your Rides & Ride History](#chapter-17-your-rides--ride-history)
+19. [Who Travelled](#chapter-18-who-travelled)
 
 ### Part VI — Administration
 20. [Admin Panel Overview](#chapter-19-admin-panel-overview)
@@ -110,19 +110,19 @@
 
 | Step | What to Do |
 |------|------------|
-| **1. Sign Up** | Open Ridify → Tap **Sign Up** → Enter your email → Receive a 6-digit OTP → Enter OTP → Set your name and password. Done! |
-| **2. Find a Ride** | From the Home Screen, tap **Find a Ride** → Pick your **Pickup** and **Drop-off** locations on the map → Set date & time → Tap **Search**. |
-| **3. Join a Ride** | Browse the available rides → Tap a ride card to view details → Review the fare → Tap **Join Ride** → Wait for the driver to accept. |
-| **4. Track & Ride** | Once accepted, track the driver live on the map → Get in when they arrive → Enjoy the ride → Pay the displayed fare at the end. |
+| **1. Sign up** | Open Ridify → **Create an account** → fill in your name, age, email and password → **Send code** → type the 6 digits from your email → **Create account**. |
+| **2. Search** | On Home, tap **Where to?** → type or pick your drop → check your pickup, date, time and seats → **Search rides**. |
+| **3. Ask to join** | Tap a ride to see the route, the driver and **your** fare → ask to join → wait for the driver to say yes. |
+| **4. Ride** | When the driver starts, watch the car come to you → tap **I’m in the car** → at your drop, pay the driver and tap **I’ve paid**. |
 
 ### For Drivers — Offer a Ride in 4 Steps
 
 | Step | What to Do |
 |------|------------|
-| **1. Verify Your Identity** | Go to **Profile** → Tap **Verify Identity** → Upload your government ID → Wait for admin approval (usually within 24 hours). |
-| **2. Offer a Ride** | From the Home Screen, tap **Offer a Ride** → Set your route on the map → Choose vehicle type, seats, fare, and departure time → Tap **Publish**. |
-| **3. Manage Requests** | Review incoming rider requests → Tap **Accept** or **Decline** for each one. |
-| **4. Drive & Complete** | Tap **Start Ride** → Pick up passengers → Mark them as **Boarded** → Drive to destination → Tap **End Trip**. |
+| **1. Get verified** (optional) | **Account** → **Get verified** → choose a photo of your ID → wait for an admin to approve it. |
+| **2. Offer** | On Home, tap **Offer a ride** → pick your vehicle, route, date, time, kind of ride, empty seats and price → **Offer ride**. |
+| **3. Say yes** | Open the ride under **Rides** → accept or decline each request. |
+| **4. Drive** | **Start ride** → **I’ve arrived** → **… is in** → **Drop off …** → **I’ve got ₹…** → **Finish ride**. The big button always shows the next step. |
 
 **That's it!** For everything else — chat, history, admin tools, how the algorithm works — keep reading.
 
@@ -149,7 +149,7 @@ The core philosophy is simple: if you're already driving somewhere, why not shar
 
 | Feature | How Ridify Does It |
 |---------|-------------------|
-| **Real-Time Tracking** | Live GPS tracking of the driver on an interactive OpenStreetMap, updated every 1.5 seconds via WebSocket. |
+| **Real-Time Tracking** | Live GPS tracking of the driver on a clean grey map drawn from OpenStreetMap data, updated about every 1.5 seconds over a WebSocket. |
 | **Smart Route Matching** | A sweep-line geometry algorithm analyzes the driver's entire route polyline to find riders whose pickup and drop-off points fall along the path — not just a simple "point A to point B" match. |
 | **Fair Cost Splitting** | Fares are calculated proportionally based on the distance each rider actually travels along the driver's route. If you're only riding half the route, you pay roughly half the fare. |
 | **Flexible Capacity** | The sweep-line algorithm allows different riders to occupy the same seat on different segments of the route. A rider who gets off at Point B frees a seat for another rider who boards at Point B. |
@@ -189,41 +189,40 @@ Before diving into the app, it helps to understand these core concepts:
 
 ### 2.1 Supported Platforms
 
-| Platform | Support Status |
-|----------|---------------|
-| Android 10.0+ | ✅ Fully Supported |
-| iOS | 🔜 Planned for future release |
-| Web (Flutter Web) | ⚠️ Admin panel only |
+| Platform | Version 2.0 |
+|----------|-------------|
+| Android | ✅ APK in the [v2.0.0 release](https://github.com/priyanshusharan-cmd/ridify/releases/tag/v2.0.0) |
+| iPhone | ✅ Unsigned IPA in the same release, to sideload or build with Xcode |
+| Web | The [web demo](https://ridify.onrender.com) still runs version 1 |
 
 ### 2.2 Minimum Device Requirements
 
 | Requirement | Specification |
 |-------------|--------------|
-| Operating System | Android 10.0 (API 29) or higher |
+| Operating System | Android 10.0 (API 29) or higher, or a current version of iOS |
 | RAM | 2 GB minimum, 4 GB recommended |
-| Storage | 150 MB free space for app installation |
+| Storage | 250 MB free space. The films in the app take about 45 MB of that. |
 | GPS | Required — high-accuracy mode recommended |
 | Internet | Active Wi-Fi or mobile data connection required |
 | Google Play Services | Required for location services |
 
 ### 2.3 Permissions Required
 
-When you first open Ridify, you'll be asked to grant the following permissions:
+Ridify asks for a permission only when something needs it:
 
 | Permission | Why It's Needed |
 |-----------|----------------|
-| **Location (Precise)** | To show your current position on the map and enable live tracking during rides. |
-| **Location (Background)** | Required for drivers to continue broadcasting their position when the app is minimized during a ride. |
-| **Internet** | To communicate with the Ridify backend server and receive real-time updates. |
-| **Camera** (optional) | For uploading your government ID photo during KYC verification. |
-| **Storage** (optional) | For selecting a pre-existing photo for KYC upload. |
+| **Location** | To start from where you are, and for live tracking once a ride has started. |
+| **Location in the background** | So a driver's position keeps reaching the riders while a navigation app is open or the screen is off. |
+| **Photos** (optional) | To choose the photo of your ID when you ask to be verified. |
 
 ### 2.4 Installing the App
 
-1. Download the Ridify APK or install from the app distribution platform your organization uses.
-2. If installing via APK, enable "Install from unknown sources" in your device settings.
-3. Open the installer and follow the on-screen prompts.
-4. Once installed, launch Ridify.
+**Android:** download `Ridify-v2.0.0.apk` from the [release](https://github.com/priyanshusharan-cmd/ridify/releases/tag/v2.0.0), open it and allow *Install unknown apps*.
+
+**iPhone:** sideload `Ridify-v2.0.0.ipa` with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io), or build it from source with Xcode.
+
+Version 2 takes the place of version 1. Your account, rides and history stay the same, because both versions use the same server.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -232,8 +231,7 @@ When you first open Ridify, you'll be asked to grant the following permissions:
 ## Chapter 3: Account Registration & Authentication
 
 <table>
-<tr><th colspan="2">Login</th><th colspan="2">Sign up</th></tr>
-<tr><td align="center" width="25%"><img src="assets/screenshots/loginScreenLight.png" width="100%" alt="Login, light"/></td><td align="center" width="25%"><img src="assets/screenshots/loginScreenDark.png" width="100%" alt="Login, dark"/></td><td align="center" width="25%"><img src="assets/screenshots/signupScreenLight.png" width="100%" alt="Sign up, light"/></td><td align="center" width="25%"><img src="assets/screenshots/signupScreenDark.png" width="100%" alt="Sign up, dark"/></td></tr>
+<tr><td align="center" width="33%"><img src="assets/screenshots/splash.png" width="100%" alt="Opening"/><br/><sub><b>Opening</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/login.png" width="100%" alt="Log in"/><br/><sub><b>Log in</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/signup.png" width="100%" alt="Sign up"/><br/><sub><b>Sign up</b></sub></td></tr>
 </table>
 
 ### 3.1 How Ridify Authentication Works
@@ -242,43 +240,29 @@ Ridify uses a **dual authentication system** combining traditional passwords wit
 
 - **Sign-Up:** Requires email, name, password, and a one-time OTP for email verification.
 - **Login:** Supports both password-based login and passwordless OTP-based login.
-- **Session Management:** After logging in, Ridify issues a short-lived JWT access token (15 minutes) and a long-lived refresh token (7 days). The app silently refreshes your access token in the background — you should rarely need to log in again.
+- **Session Management:** After logging in, Ridify issues a short-lived JWT access token and a long-lived refresh token (7 days). The app silently refreshes your access token in the background — you should rarely need to log in again.
 - **Token Storage:** All tokens are stored in encrypted device storage using `flutter_secure_storage`, ensuring they cannot be accessed by other apps on your device.
 
 ### 3.2 Creating a New Account (Sign Up)
 
-1. **Open Ridify.** You will see the animated Splash Screen, followed by the Login page.
-2. Tap **"Don't have an account? Sign Up"** at the bottom of the Login screen.
-3. **Enter your email address.**
-   - If your organization has configured an allowed email domain (e.g., only `@university.edu`), you must use an email from that domain.
-   - The system checks if the email is already registered. If so, you'll be prompted to log in instead.
-4. **Tap "Send OTP."**
-   - A 6-digit OTP is generated and sent to your email via the EmailJS service.
-   - The OTP is valid for **10 minutes**.
-   - If you already requested an OTP within the last 10 minutes, you'll see a cooldown message.
-5. **Enter the OTP** you received in your email inbox.
-6. **Fill in your profile details:**
-   - **Full Name** (required, max 500 characters)
-   - **Age** (optional, max 3 digits)
-   - **Password** (required, minimum 8 characters)
-7. **Tap "Register."**
-   - If successful, your account is instantly created and verified.
-   - You are automatically logged in and taken to the Home Screen.
-   - Your access and refresh tokens are securely stored on your device.
+1. Open Ridify. The film plays, then the log in form slides up underneath it.
+   - The server sleeps when nobody uses it. The opening then says **Connecting to server** and goes on by itself, usually within a minute. If it can't be reached, tap **Try again**.
+2. Tap **Create an account**. You stay on the same page, and anything you typed is kept.
+3. Fill in your **full name**, **age**, **email** and a **password** of at least 8 characters.
+   - If sign-ups are limited to certain email domains, use an address from one of them.
+4. Tap **Send code**. A 6-digit code arrives by email and works for **10 minutes**.
+5. Type the code and tap **Create account**. You go straight to Home.
 
 ### 3.3 Logging In
 
-#### Method A: Password Login
-1. Open Ridify and enter your registered **email** and **password**.
-2. Tap **Login**.
-3. If your credentials are correct, you'll be taken to the Home Screen.
+#### With your password
+1. Type your **email** and **password**. The eye shows what you typed.
+2. Tap **Log in**.
 
-#### Method B: OTP Login (Passwordless)
-1. Open Ridify and enter your registered **email**.
-2. Tap **"Login with OTP"**.
-3. A SHA-256 hashed OTP is generated and sent to your email.
-4. Enter the OTP (valid for 10 minutes).
-5. You'll be logged in without needing your password.
+#### With a code
+1. Type your **email** and choose **Email code**.
+2. Tap **Send code** and type the 6 digits from your email. The code works for 10 minutes.
+3. Tap **Log in**.
 
 **Security Notes:**
 - After 5 incorrect OTP attempts, the OTP is invalidated and you must request a new one.
@@ -286,20 +270,19 @@ Ridify uses a **dual authentication system** combining traditional passwords wit
 
 ### 3.4 Changing Your Password
 
-1. Navigate to **Profile** → **Change Password**.
-2. Enter your **current password** and your **new password** (minimum 8 characters).
-3. Tap **Update Password**.
-4. **Important:** Changing your password invalidates all existing refresh tokens across all devices. You will be logged out everywhere except the current device.
+1. Open **Account** and tap **Password**.
+2. Type your **current password** and a **new password** of at least 8 characters.
+3. Tap **Change password**.
+
+This signs you out on every other device.
 
 ### 3.5 Logging Out
 
-1. Navigate to **Profile** → **Logout**.
-2. Your refresh token is revoked on the server, preventing further use.
-3. All locally stored tokens are cleared from encrypted storage.
+Open **Account** → **Log out**, and confirm. The server stops accepting your session, and the app forgets your tokens.
 
 ### 3.6 Session Expiry & Silent Refresh
 
-- Your access token expires every **15 minutes**.
+- Your access token expires after a while.
 - When it expires, the app automatically sends your refresh token to `/api/auth/refresh` to obtain a new access token.
 - This process is completely invisible to you — you don't need to do anything.
 - Your refresh token is valid for **7 days**. If you don't open the app for more than 7 days, you'll need to log in again.
@@ -310,11 +293,11 @@ Ridify uses a **dual authentication system** combining traditional passwords wit
 
 ## Chapter 4: Your Profile & Identity Verification (KYC)
 
-<p align="center"><img src="assets/screenshots/profileScreenLight.png" width="30%" alt="Profile, light"/>&nbsp;&nbsp;<img src="assets/screenshots/profileScreenDark.png" width="30%" alt="Profile, dark"/><br/><sub><b>Profile</b> · light &amp; dark</sub></p>
+<p align="center"><img src="assets/screenshots/account.png" width="32%" alt="Account"/>&nbsp;&nbsp;<img src="assets/screenshots/get-verified.png" width="32%" alt="Get verified"/><br/><sub><b>Account</b> · <b>Get verified</b></sub></p>
 
 ### 4.1 Viewing and Editing Your Profile
 
-Your profile is accessible via the **Profile** tab in the bottom navigation bar. Here you can see and manage:
+Open the **Account** tab. Tap a line with a pencil to change it:
 
 | Field | Editable? | Details |
 |-------|----------|---------|
@@ -331,16 +314,16 @@ KYC (Know Your Customer) is an identity verification process that enhances trust
 
 ### 4.3 Verification Statuses Explained
 
-| Status | Badge | What It Means |
+| Status | In the app | What It Means |
 |--------|-------|--------------|
-| **Not Verified** (`none`) | No badge | You have not submitted any verification documents. You can still use all app features. |
-| **Pending** (`pending`) | ⏳ Yellow badge | You have submitted your ID and it is awaiting admin review. |
-| **Verified** (`verified`) | ✅ Green badge | An admin has reviewed and approved your identity document. Other users can see you are verified. |
+| **Not verified** (`none`) | A **Get verified** button | You haven't sent an ID. You can still use everything. |
+| **Waiting** (`pending`) | Shown as being checked | An admin still has to look at your ID. |
+| **Verified** (`verified`) | A green tick next to your name | An admin approved your ID, and others can see it. |
 
 ### 4.4 Submitting Your Identity Document
 
-1. Navigate to **Profile** → **Verify Identity**.
-2. Select or capture a photo of a valid, government-issued identification document. Acceptable documents include:
+1. Open **Account** → **Get verified**.
+2. Tap **Choose a photo** and pick a photo of a valid, government-issued identification document. Acceptable documents include:
    - Driver's License
    - Passport
    - National ID Card
@@ -349,7 +332,7 @@ KYC (Know Your Customer) is an identity verification process that enhances trust
    - **Clear and well-lit** — all text must be readable.
    - **Complete** — all four corners of the document must be visible.
    - **Not expired** — the document must be currently valid.
-4. Tap **Upload**.
+4. Send it.
 
 **Behind the scenes:**
 - Your verification status is immediately set to `pending`.
@@ -365,8 +348,8 @@ KYC (Know Your Customer) is an identity verification process that enhances trust
 
 ### 4.6 Deleting Your Account
 
-1. Navigate to **Profile** → **Delete Account**.
-2. Confirm the deletion.
+1. Open **Account** → **Delete account**.
+2. Read the warning and confirm.
 3. **What happens:**
    - Your user record is permanently deleted from the database.
    - All active rides where you are the driver are automatically **cancelled**.
@@ -380,24 +363,26 @@ KYC (Know Your Customer) is an identity verification process that enhances trust
 
 ## Chapter 5: The Home Screen — Your Command Center
 
-<p align="center"><img src="assets/screenshots/homeScreenLightGIF.gif" width="30%" alt="Home, light"/>&nbsp;&nbsp;<img src="assets/screenshots/homeScreenDarkGIF.gif" width="30%" alt="Home, dark"/><br/><sub><b>Home</b> · light &amp; dark</sub></p>
+<p align="center"><img src="assets/screenshots/home.webp" width="32%" alt="Home, pulled down to refresh"/>&nbsp;&nbsp;<img src="assets/screenshots/home.png" width="32%" alt="Home"/><br/><sub><b>Home, pulled down to refresh</b> · <b>Home</b></sub></p>
 
-The Home Screen is the first thing you see after logging in. It is designed to give you instant access to the two primary actions:
+Home puts one big question first: **Where to?** Under it are your next ride, **Offer a ride**, and what you have earned and spent.
 
 ### 5.1 Navigation Structure
 
-The app uses a bottom navigation bar with the following tabs:
-
-| Tab | Purpose |
+| Tab | What's there |
 |-----|---------|
-| 🏠 **Home** | Access "Offer a Ride" and "Find a Ride" actions, view nearby activity. |
-| 📋 **Activity** | View all your rides — upcoming, active, past, and cancelled. |
-| 📜 **History** | Detailed ride history with co-passenger information. |
-| 👤 **Profile** | Manage your profile, KYC, password, and account settings. |
+| **Home** | Where to?, your next or running ride, Offer a ride, earned and spent. |
+| **Rides** | Everything that is still to come or happening now. A badge shows how many people are waiting for your answer. |
+| **History** | Finished and cancelled rides. |
+| **Account** | Your name, age, password and verification. Admins also find the admin panel here. |
 
-### 5.2 Theme Support
+**Pull down** on Home, Rides, History or a list of rides to refresh. On Home the car drives off while Ridify checks, and brakes as soon as the answer is in. If there's no connection, a card says so and offers **Try again**.
 
-Ridify supports both **Light** and **Dark** themes. The theme follows your device's system-level setting, providing a comfortable experience in any lighting condition. All screenshots in this manual show both variants.
+### 5.2 Look and Motion
+
+Version 2.0 has one light, black-and-white look. A dark one is planned.
+
+If you turn on **Reduce Motion**, the films are replaced by still pictures and pages fade instead of sliding. **Low Power Mode** also swaps the films for still pictures.
 
 ### 5.3 Real-Time Connectivity
 
@@ -421,35 +406,30 @@ As soon as you open the Home Screen, the app establishes a **WebSocket connectio
 ## Chapter 6: Finding a Ride
 
 <table>
-<tr><th colspan="2">Find a ride</th><th colspan="2">Location picker</th></tr>
-<tr><td align="center" width="25%"><img src="assets/screenshots/findRIdeLight.png" width="100%" alt="Find a ride, light"/></td><td align="center" width="25%"><img src="assets/screenshots/findRideDark.png" width="100%" alt="Find a ride, dark"/></td><td align="center" width="25%"><img src="assets/screenshots/locationPickerScreenLight.png" width="100%" alt="Location picker, light"/></td><td align="center" width="25%"><img src="assets/screenshots/locationPickerScreenDark.png" width="100%" alt="Location picker, dark"/></td></tr>
+<tr><td align="center" width="33%"><img src="assets/screenshots/find-a-ride.png" width="100%" alt="Find a ride"/><br/><sub><b>Find a ride</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/pick-on-map.png" width="100%" alt="Pick on the map"/><br/><sub><b>Pick on the map</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/when.png" width="100%" alt="Date and time"/><br/><sub><b>Date and time</b></sub></td></tr>
 </table>
 
 ### 6.1 Starting a Search
 
-1. From the Home Screen, tap **"Find a Ride"**.
-2. You'll be taken to the **Find Ride Screen** where you need to specify:
+On Home, tap **Where to?** and type your drop, or choose it on the map. Then check the rest:
 
-| Field | Description | Required? |
-|-------|------------|-----------|
-| **Pickup Location** | Where you want to be picked up. | ✅ Yes |
-| **Drop-off Destination** | Where you want to go. | ✅ Yes |
-| **Date** | The date you want to travel. | ✅ Yes |
-| **Time** | Your preferred departure time. | ✅ Yes |
-| **Number of Seats** | How many seats you need (1–8). | ✅ Yes (default: 1) |
-| **Vehicle Type Filter** | Filter by Bike, Sedan, SUV, or Any. | Optional |
+| Field | What it does |
+|-------|------------|
+| **From and to** | Tap to change. The round button swaps them. |
+| **Walk to pickup** | How far you would walk, from 100 m to 2 km. The circle on the map grows and shrinks with the slider. |
+| **Date** | A calendar, up to 7 days ahead. |
+| **Time** | A clock: turn the hand to the hour, then to the minutes. **Leave now** goes back to right away. |
+| **Seats** | How many you need. |
+
+Tap **Search rides**.
 
 ### 6.2 Using the Location Picker
 
-When you tap on either the Pickup or Destination field, the **Map Picker Screen** opens:
+1. Type a place in the search box and tap one of the suggestions, or
+2. choose **Use where I am now**, or
+3. choose **Choose on the map**, move the map until the pin is in the right spot, and tap **Set as pickup** or **Set as drop**.
 
-1. **The interactive map** (powered by `flutter_map` + OpenStreetMap) shows your current GPS position.
-2. You can:
-   - **Tap anywhere on the map** to select that point as your location.
-   - **Use the search bar** at the top to type an address. This uses the **Nominatim** geocoding service to convert text addresses into GPS coordinates.
-   - **Drag the map** to explore different areas and tap to pin your location.
-3. Once satisfied with your selection, tap **Confirm**.
-4. The app displays the address (reverse-geocoded from the selected coordinates) and saves the GPS coordinates for the search algorithm.
+Place names and addresses come from **Nominatim**. The map is drawn on your phone from **OpenFreeMap** road data, which is based on OpenStreetMap. If that can't be reached, the app uses OpenStreetMap's own map pictures.
 
 ### 6.3 How the Search Algorithm Works
 
@@ -505,41 +485,29 @@ The search returns a list of rides ranked by relevance. Each result includes com
 ## Chapter 7: Browsing & Filtering Available Rides
 
 <table>
-<tr><th colspan="2">Available rides</th><th colspan="2">Filters</th></tr>
-<tr><td align="center" width="25%"><img src="assets/screenshots/availableRidesScreenLight.png" width="100%" alt="Available rides, light"/></td><td align="center" width="25%"><img src="assets/screenshots/availableRidesScreenDark.png" width="100%" alt="Available rides, dark"/></td><td align="center" width="25%"><img src="assets/screenshots/filtersPopupLight.png" width="100%" alt="Filters, light"/></td><td align="center" width="25%"><img src="assets/screenshots/filtersPopupDark.png" width="100%" alt="Filters, dark"/></td></tr>
+<tr><td align="center" width="33%"><img src="assets/screenshots/available-rides.png" width="100%" alt="Available rides"/><br/><sub><b>Available rides</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/sort-and-filter.png" width="100%" alt="Sort and filter"/><br/><sub><b>Sort and filter</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/no-rides.png" width="100%" alt="No rides yet"/><br/><sub><b>No rides yet</b></sub></td></tr>
 </table>
 
 ### 7.1 The Available Rides Screen
 
-After searching, you're presented with a list of **Ride Cards**. Each card displays:
+Each card shows:
 
-| Information | Description |
+| On the card | What it means |
 |------------|-------------|
-| **Driver Name** | The name of the person offering the ride. A ✅ badge appears if they are KYC verified. |
-| **Vehicle Type** | Bike 🏍, Sedan 🚗, or SUV 🚙. |
-| **Departure Time** | When the driver plans to leave. |
-| **Pickup Location** | The text address closest to your requested pickup. |
-| **Destination** | The text address closest to your requested destination. |
-| **Your Estimated Fare** | The calculated fare for your specific segment (not the total ride fare). |
-| **Available Seats** | How many seats are still available. |
-| **Route Preference** | Flexible, Shared Start, or Nonstop. |
+| **Time** | When the driver leaves. |
+| **Fare** | What **you** pay for your part of the road, not the whole trip. |
+| **Driver** | Their name, with a green tick if they are verified. |
+| **Vehicle** | A picture and the name: Bike, Sedan or SUV. |
+| **Kind of ride** | Nonstop, Shared start or Flexible. |
+| **Seats and distance** | How many seats are left, and how far you would ride. |
 
 ### 7.2 Using Filters
 
-Tap the **filter icon** at the top of the Available Rides screen to access sorting and filtering options:
-
-| Filter | Options |
-|--------|---------|
-| **Vehicle Type** | Any, Bike, Sedan, SUV |
-| **Sort By** | Lowest Price, Earliest Departure |
+Tap **Sort and filter** to sort by price and to show only some vehicles or kinds of ride.
 
 ### 7.3 Real-Time Updates on the Search Screen
 
-The Available Rides screen is **live**. While you're browsing:
-- If a ride fills up, it disappears from your list in real-time.
-- If a ride is cancelled by the driver, it's removed.
-- If new rides are published matching your criteria, they appear automatically.
-- This is powered by the `global_search_room` Socket.IO room that your device joins while viewing search results.
+The list is live. New rides slide in with a short outline, and rides that fill up or are cancelled slide out. You don't have to refresh, but you can pull down whenever you like.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -547,25 +515,16 @@ The Available Rides screen is **live**. While you're browsing:
 
 ## Chapter 8: Joining a Ride & Cost-Splitting
 
-<p align="center"><img src="assets/screenshots/rideDetailScreenLight.png" width="30%" alt="Ride details, light"/>&nbsp;&nbsp;<img src="assets/screenshots/rideDetailScreenDark.png" width="30%" alt="Ride details, dark"/><br/><sub><b>Ride details</b> · light &amp; dark</sub></p>
+<p align="center"><img src="assets/screenshots/your-rides.png" width="32%" alt="Your rides"/>&nbsp;&nbsp;<img src="assets/screenshots/before-start-rider.png" width="32%" alt="Booked"/><br/><sub><b>Your rides</b> · <b>Booked</b></sub></p>
 
 ### 8.1 Viewing Ride Details
 
-Tap on any ride card to open the **Ride Details Screen**. Here you'll find:
-
-- **Route Map:** A visual representation of the driver's full route on the map, with your pickup and drop-off points highlighted.
-- **Driver Profile:** Name, verification badge, and profile picture.
-- **Co-Passengers:** List of other riders who have already been accepted.
-- **Fare Breakdown:**
-  - Total ride fare (set by the driver).
-  - Your computed fare (proportional to your segment distance).
-  - Number of seats you're requesting.
-- **Departure Details:** Date, time, and the driver's starting location.
+Tap a ride to see where you get in and out, when it leaves, who drives, the seats that are left and what you would pay.
 
 ### 8.2 Requesting to Join
 
-1. Review all the details on the Ride Details screen.
-2. Tap **"Request to Join"** (or "Join Ride").
+1. Check the details.
+2. Ask to join.
 3. The app sends your request to the server with:
    - Your email (from your authenticated session — never from client input).
    - Your name (fetched fresh from the database).
@@ -577,7 +536,7 @@ Tap on any ride card to open the **Ride Details Screen**. Here you'll find:
 
 ### 8.3 After Requesting
 
-- Your ride status in the Activity tab changes to show a pending request.
+- The ride appears under **Rides** → **Waiting for a reply**.
 - You're automatically joined to the ride's Socket.IO room, so you'll receive real-time updates.
 - The driver receives a `new_ride_request` event and can accept or decline.
 
@@ -601,10 +560,9 @@ This system is fair because you only pay for the distance you actually travel.
 
 ### 8.5 Cancelling Your Request
 
-If you change your mind before the driver accepts you:
-1. Go to **Activity** → find the ride with your pending request.
-2. Tap **Cancel Request**.
-3. Your request is removed. If the driver hasn't seen it yet, it simply disappears. The ride's `cancelledRequests` array tracks this for history purposes.
+Open **Rides**, find it under **Waiting for a reply** and tap **Cancel**, then **Cancel request**. The driver no longer sees it.
+
+Already accepted? Open the ride and use the **…** menu to cancel before it starts.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -613,10 +571,7 @@ If you change your mind before the driver accepts you:
 ## Chapter 9: The Live Ride Experience (Rider Perspective)
 
 <table>
-<tr><th colspan="2">Waiting for pickup</th><th colspan="2">Driver arrived</th></tr>
-<tr><td align="center" width="25%"><img src="assets/screenshots/liveRideScreenRider1Light.png" width="100%" alt="Waiting for pickup, light"/></td><td align="center" width="25%"><img src="assets/screenshots/liveRideScreenRider1Dark.png" width="100%" alt="Waiting for pickup, dark"/></td><td align="center" width="25%"><img src="assets/screenshots/liveRideScreenRider2Light.png" width="100%" alt="Driver arrived, light"/></td><td align="center" width="25%"><img src="assets/screenshots/liveRideScreenRider2Dark.png" width="100%" alt="Driver arrived, dark"/></td></tr>
-<tr><th colspan="4">In transit</th></tr>
-<tr><td colspan="4" align="center"><img src="assets/screenshots/liveRideScreenRider3Light.png" width="25%" alt="In transit, light"/>&nbsp;&nbsp;<img src="assets/screenshots/liveRideScreenRider3Dark.png" width="25%" alt="In transit, dark"/></td></tr>
+<tr><td align="center" width="33%"><img src="assets/screenshots/live-rider-on-the-way.png" width="100%" alt="On the way"/><br/><sub><b>On the way</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/live-rider-board-now.png" width="100%" alt="Board now"/><br/><sub><b>Board now</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/live-rider-on-board.png" width="100%" alt="On the road"/><br/><sub><b>On the road</b></sub></td></tr>
 </table>
 
 ### 9.1 Before the Ride Starts
@@ -626,53 +581,35 @@ Once the driver accepts your request, opening the ride shows a **full-screen rid
 - The driver's name and verification badge, and the **Chat** button.
 - A note that **live location is off**. Nobody's GPS is read or shared at this stage, neither yours nor the driver's. The server also refuses to relay any location for a ride that hasn't started.
 
-The driver's version lists the accepted riders and their pickup addresses, with the **Start** button.
+The driver's version lists the riders and where they get in, with the **Start ride** button.
 
 ### 9.2 Waiting for Pickup
 
-When the driver taps **Start**, the panel slides away and the live map appears:
-1. You see:
-   - **The driver's real-time position**: a moving car icon that updates every ~1.5 seconds.
-   - **Your own position, your pickup point and your drop-off point.**
-   - **The route** from the car to your pickup and on to your drop.
-2. You never see other riders' positions, pickups or drops.
-3. Your position is shared **with the driver only, and only until you board**.
+When the driver taps **Start ride**, the map slides in. You see:
+- the car, moving along the road, with the road behind it fading,
+- yourself, your pickup and your drop,
+- a panel with the driver, the vehicle and a **Chat** button.
 
-The driver's map shows every waiting rider's live position and pickup pin, each boarded rider's drop pin, and a multi-stop route through all of them.
-3. An info panel at the bottom shows the driver's name, vehicle type, and current ride status.
+You never see where the other riders are. Your own position goes **to the driver only, and only until you get in**.
 
 ### 9.3 Driver Arrived at Your Pickup
 
-When the driver arrives at your pickup location:
-1. They mark **"Arrived"** in their app.
-2. You receive a `driver_arrived` event and see a notification: "Your driver has arrived!"
-3. The ride status panel updates to show "Driver is waiting at your pickup point."
+The panel changes to **Board now**, with the vehicle and the driver's name so you find the right car.
 
 ### 9.4 Boarding the Vehicle
 
-1. Meet the driver at the pickup point.
-2. Verify the driver and vehicle (check the name, vehicle type displayed in the app).
-3. Get into the vehicle.
-4. The driver marks you as **"Boarded"** in their app.
-5. You receive a `passenger_boarded` event and the map interface transitions to the "In Transit" view.
+1. Check the driver and the vehicle.
+2. Get in and tap **I’m in the car**.
+
+If your phone is in your bag, the driver can mark you as in too.
 
 ### 9.5 In Transit
 
-While the ride is in progress:
-- The map continues showing the driver's real-time position.
-- You can monitor progress toward your drop-off point.
-- You can use the **In-App Chat** to communicate with the driver and co-passengers.
-- The estimated time of arrival updates dynamically based on the driver's position.
+The map follows the car to your drop. The panel shows where you get out, your fare and the weather there. **Chat** reaches the driver and the others in the car.
 
 ### 9.6 Arriving at Your Destination
 
-When you reach your drop-off point:
-1. The driver marks you as **"Dropped Off"**.
-2. You receive a `passenger_dropped` event with your final fare.
-3. The **Rider Completion Screen** appears, showing:
-   - The trip summary (pickup, drop-off, distance traveled).
-   - Your final fare amount.
-   - A "Mark as Paid" button.
+When the driver drops you off, the last page opens with your fare and how far you rode.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -680,7 +617,7 @@ When you reach your drop-off point:
 
 ## Chapter 10: Trip Completion & Payment (Rider)
 
-<p align="center"><img src="assets/screenshots/riderCompletionScreenLight.png" width="30%" alt="Trip complete (rider), light"/>&nbsp;&nbsp;<img src="assets/screenshots/riderCompletionScreenDark.png" width="30%" alt="Trip complete (rider), dark"/><br/><sub><b>Trip complete (rider)</b> · light &amp; dark</sub></p>
+<p align="center"><img src="assets/screenshots/finished-rider.png" width="32%" alt="You’ve arrived"/><br/><sub><b>You’ve arrived</b></sub></p>
 
 ### 10.1 The Payment Model
 
@@ -691,11 +628,11 @@ Ridify currently operates on a **facilitated direct payment** model:
 
 ### 10.2 Marking Payment as Complete
 
-1. After being dropped off, you'll see your fare on the Rider Completion Screen.
-2. Pay the driver the displayed amount using your preferred payment method.
-3. Tap **"Mark as Paid"** in the app.
-4. The server records your payment status and notifies the driver via Socket.IO.
-5. **Important:** Only you can mark yourself as paid. The driver cannot mark payment on your behalf.
+1. Pay the driver the amount on the screen.
+2. Tap **I’ve paid ₹…**. The driver sees it straight away.
+3. Not settled yet? Tap **Pay later**. The ride stays unpaid, and you can open it again from Home or Rides.
+
+Only you can mark your fare as paid.
 
 ### 10.3 What If There's a Payment Dispute?
 
@@ -716,7 +653,9 @@ Ridify currently operates on a **facilitated direct payment** model:
 
 ## Chapter 11: Offering a Ride
 
-<p align="center"><img src="assets/screenshots/offerRideLight.png" width="30%" alt="Offer a ride, light"/>&nbsp;&nbsp;<img src="assets/screenshots/offerRideDark.png" width="30%" alt="Offer a ride, dark"/><br/><sub><b>Offer a ride</b> · light &amp; dark</sub></p>
+<table>
+<tr><td align="center" width="33%"><img src="assets/screenshots/offer-a-ride.png" width="100%" alt="Sedan"/><br/><sub><b>Sedan</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/offer-suv.png" width="100%" alt="SUV"/><br/><sub><b>SUV</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/offer-bike.png" width="100%" alt="Bike"/><br/><sub><b>Bike</b></sub></td></tr>
+</table>
 
 ### 11.1 Prerequisites
 
@@ -726,34 +665,29 @@ To offer a ride, you need:
 
 ### 11.2 Creating a Ride Offer
 
-1. From the Home Screen, tap **"Offer a Ride"**.
-2. **Set Your Route:**
-   - Tap **"Set Pickup"** to open the Map Picker and choose your starting location.
-   - Tap **"Set Destination"** to choose your final destination.
-   - The app calls the **OSRM (Open Source Routing Machine)** to calculate the optimal driving route between these two points.
-   - The full route polyline is displayed on the map for your review.
+1. On Home, tap **Offer a ride**. Everything is on one page.
+2. **Pick your vehicle.** You can turn the picture with your finger.
+3. **Fill in the rest:**
 
-3. **Configure Ride Details:**
-
-   | Setting | Description | Constraints |
+   | Setting | What it does | Limits |
    |---------|-------------|-------------|
-   | **Vehicle Type** | Bike, Sedan, or SUV. | Required. Determines what icon riders see. |
-   | **Total Seats** | Number of available seats in your vehicle. | 1–8. |
-   | **Fare** | The price per seat for the complete journey (start to end). | ₹1 to ₹9,999 (configurable). Individual riders pay proportionally based on distance. |
-   | **Departure Date & Time** | When you plan to leave. | Must be in the future. Can be up to 7 days in advance. |
-   | **Route Preference** | How flexible you are about pickup/drop-off locations. | See below. |
+   | **Where from and where to** | Your route. The road is worked out with **OSRM**. | Both needed. |
+   | **Date and time** | A calendar and a clock. | From now up to 7 days ahead. |
+   | **Kind of ride** | How flexible you are. See below. | |
+   | **Empty seats** | How many you share. | Bike 1, sedan up to 4, SUV up to 6. |
+   | **Price per seat** | Tap it and type the price for the whole way. Riders going only part of the way pay less. | ₹1 to ₹9,999. |
 
-4. **Route Preferences Explained:**
+4. **The three kinds of ride:**
 
    | Preference | Description |
    |-----------|-------------|
    | **Flexible** | Riders can board and alight at any point along your route. This maximizes the number of potential matches. Ideal for long-distance trips. |
-   | **Shared Start** | Riders must board near the beginning of your route (within the first 10%). They can be dropped off anywhere. Good for daily commutes where everyone starts from the same area. |
+   | **Shared start** | Riders must board near the beginning of your route (within the first 10%). They can be dropped off anywhere. Good for daily commutes where everyone starts from the same area. |
    | **Nonstop** | Riders must board near the start AND be dropped off near the end. The most restrictive option — essentially only matches riders going the full distance with you. |
 
-5. **Tap "Publish Ride."**
+5. Tap **Offer ride**.
 
-### 11.3 What Happens When You Publish
+### 11.3 What Happens Next
 
 - Your ride is saved to the MongoDB database with all details.
 - The route polyline is stored as an array of `{lat, lng}` coordinates.
@@ -777,12 +711,14 @@ To offer a ride, you need:
 
 ## Chapter 12: Managing Join Requests
 
+<p align="center"><img src="assets/screenshots/ride-detail.png" width="32%" alt="Ride detail"/>&nbsp;&nbsp;<img src="assets/screenshots/before-start-driver.png" width="32%" alt="Before the start"/><br/><sub><b>Ride detail</b> · <b>Before the start</b></sub></p>
+
 ### 12.1 Receiving Requests
 
 When a rider requests to join your ride:
 1. You receive a real-time `new_ride_request` Socket.IO event.
-2. The app shows a notification with the rider's name and their requested segment.
-3. In the Ride Details screen, the pending request appears with:
+2. The **Rides** tab gets a badge, and the ride shows how many are new.
+3. Open the ride to see each request with:
    - Rider's name and verification status (Not Verified / Pending / Verified).
    - Their pickup and drop-off locations.
    - Number of seats they need.
@@ -808,11 +744,11 @@ When a rider requests to join your ride:
 4. A declined rider **cannot re-request** the same ride — they will need to find another one.
 5. If all requests and passengers are removed, the ride returns to `available` status.
 
-### 12.4 Kicking a Passenger
+### 12.4 Removing a Passenger
 
 If you need to remove an already-accepted passenger (before or during the ride):
-1. In the Ride Details or Live Tracking screen, find the passenger you want to remove.
-2. Tap **"Kick"**.
+1. Open the ride, tap **Riders** and find the passenger.
+2. Tap **Remove** and confirm.
 3. The passenger is removed from `passengers`, `boardedPassengers`, and `arrivedAt` lists.
 4. Their `kickedAt` timestamp is recorded.
 5. They receive a `passenger_kicked` event and are removed from the ride room.
@@ -834,16 +770,13 @@ All request acceptance and rider management operations use **optimistic locking*
 ## Chapter 13: Starting & Managing the Trip
 
 <table>
-<tr><th colspan="2">Ride started</th><th colspan="2">At boarding point</th></tr>
-<tr><td align="center" width="25%"><img src="assets/screenshots/liveRideScreenDriver1Light.png" width="100%" alt="Ride started, light"/></td><td align="center" width="25%"><img src="assets/screenshots/liveRideScreenDriver1Dark.png" width="100%" alt="Ride started, dark"/></td><td align="center" width="25%"><img src="assets/screenshots/liveRideScreenDriver2Light.png" width="100%" alt="At boarding point, light"/></td><td align="center" width="25%"><img src="assets/screenshots/liveRideScreenDriver2Dark.png" width="100%" alt="At boarding point, dark"/></td></tr>
-<tr><th colspan="4">Rider boarded</th></tr>
-<tr><td colspan="4" align="center"><img src="assets/screenshots/liveRideScreenDriver3Light.png" width="25%" alt="Rider boarded, light"/>&nbsp;&nbsp;<img src="assets/screenshots/liveRideScreenDriver3Dark.png" width="25%" alt="Rider boarded, dark"/></td></tr>
+<tr><td align="center" width="33%"><img src="assets/screenshots/live-driver-next-stop.png" width="100%" alt="Next stop"/><br/><sub><b>Next stop</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/live-driver-arrived.png" width="100%" alt="At the pickup"/><br/><sub><b>At the pickup</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/live-driver-drop-off.png" width="100%" alt="At the drop"/><br/><sub><b>At the drop</b></sub></td></tr>
 </table>
 
 ### 13.1 Starting the Ride
 
 When you're ready to begin your journey:
-1. Open the ride from **Activity** or the Home Screen.
+1. Open the ride from **Home** or **Rides**.
 2. Tap **"Start Ride"**. You need at least one accepted passenger, no other ride in progress, and it must be at most 2 hours before departure.
 3. **What happens on the server:**
    - The ride status changes to `started`.
@@ -857,43 +790,24 @@ When you're ready to begin your journey:
 
 ### 13.2 The Live Tracking Screen (Driver View)
 
-As a driver, the Live Tracking Screen shows:
-- Your current position on the map.
-- The full route polyline.
-- Markers for each passenger's pickup and drop-off points.
-- A panel listing all passengers with their current status:
-  - ⏳ **Waiting** — Accepted but not yet at their pickup.
-  - 📍 **Arrived** — You've marked that you're at their pickup.
-  - 🚗 **Boarded** — They're in the vehicle.
-  - ✅ **Dropped Off** — They've been dropped at their destination.
+- **At the top:** the next stop, who gets in or out there, and a button that opens the directions in your maps app.
+- **On the map:** your car, the road ahead, and everyone's pickup and drop. Riders who are still waiting share where they are.
+- **In the panel:** where you're going, how many seats are taken and every stop in order.
+- **One big button** that always says what to do next, with **Chat** and **Riders** under it.
+
+Drag the panel up to see the whole trip.
 
 ### 13.3 Managing Passengers During the Trip
 
-#### Marking "Arrived" at a Passenger's Pickup
+| The button says | Tap it when | What happens |
+|---|---|---|
+| **I’ve arrived** | you're at the pickup | The rider's screen changes to **Board now**. On nonstop and shared start rides everyone is told at once. |
+| **… is in** | the rider got in | The seat counts as taken. The rider can also tap **I’m in the car**. |
+| **Drop off …** | you're at their drop | You see what to collect. |
+| **I’ve got ₹…** | you have the money | The rider is out and the seat is free again. |
+| **Finish ride** | everyone is out | You see all the fares and confirm. |
 
-1. When you reach a passenger's pickup location, tap **"Arrived"** next to their name.
-2. **Behavior varies by route preference:**
-   - **Flexible:** Only the specific passenger is marked as arrived.
-   - **Nonstop / Shared Start:** All accepted passengers are marked as arrived simultaneously (since they all board at roughly the same point).
-3. **Capacity check (flexible only):** The system checks that boarding this passenger won't exceed the vehicle's physical capacity at this moment (considering who is currently boarded).
-4. The passenger receives a `driver_arrived` notification.
-
-#### Boarding a Passenger
-
-1. After you mark **"Arrived"**, the passenger taps **"Board"** on their own phone. Nobody else can do this for them except the driver.
-2. A `boardedAt` timestamp is recorded for the passenger.
-3. The system performs a **physical capacity check** — the total seats currently occupied by boarded passengers plus the new boarding request must not exceed `totalSeats`.
-4. The passenger is moved from the "arrived" list to the `boardedPassengers` list.
-5. All participants receive a `passenger_boarded` event.
-
-#### Dropping Off a Passenger
-
-1. When you reach a passenger's destination, tap **"Drop Off"** next to their name.
-2. The passenger must be currently **boarded** to be dropped off.
-3. A `droppedAt` timestamp is recorded.
-4. The passenger is moved from `boardedPassengers` and `passengers` to `droppedPassengers`.
-5. The passenger receives a `passenger_dropped` event with their final fare.
-6. They are removed from the ride's Socket.IO room.
+You can drop someone off earlier with the small button next to their stop. The server checks that the car is never too full.
 
 ### 13.4 Route Preference Behavior During the Trip
 
@@ -902,7 +816,7 @@ As a driver, the Live Tracking Screen shows:
 | **Arrive** | Per-passenger | All passengers at once | All passengers at once |
 | **Board** | Per-passenger | Per-passenger | Per-passenger |
 | **Drop Off** | Per-passenger | Per-passenger | Per-passenger (or auto at end) |
-| **End Ride** | Must drop off all first (or use Force End) | Auto-drops everyone on board | Auto-drops everyone on board |
+| **End Ride** | Drop everyone off first | Auto-drops everyone on board | Auto-drops everyone on board |
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -910,25 +824,22 @@ As a driver, the Live Tracking Screen shows:
 
 ## Chapter 14: Trip Completion & Earnings (Driver)
 
-<p align="center"><img src="assets/screenshots/driverCompletionScreenLight.png" width="30%" alt="Trip complete (driver), light"/>&nbsp;&nbsp;<img src="assets/screenshots/driverCompletionScreenDark.png" width="30%" alt="Trip complete (driver), dark"/><br/><sub><b>Trip complete (driver)</b> · light &amp; dark</sub></p>
+<table>
+<tr><td align="center" width="33%"><img src="assets/screenshots/collect.png" width="100%" alt="Collect"/><br/><sub><b>Collect</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/end-ride.png" width="100%" alt="End ride"/><br/><sub><b>End ride</b></sub></td><td align="center" width="33%"><img src="assets/screenshots/finished-driver.png" width="100%" alt="Nice drive"/><br/><sub><b>Nice drive</b></sub></td></tr>
+</table>
 
 ### 14.1 Ending the Trip
 
-When all passengers have been dropped off:
-1. Tap **"End Trip"**.
-2. **For Nonstop / Shared Start rides:** Everyone on board is automatically dropped off with timestamps.
-3. **For Flexible rides:** You must drop off all passengers individually first. **Force End** (`force=true`) drops everyone on board.
-   Passengers who never boarded are removed and pay nothing; without Force End you are asked to remove them first.
-4. The ride status changes to `completed` and a `completedAt` timestamp is recorded.
-5. All participants receive a `ride_ended` event.
+1. Tap **Finish ride**, or **End** when nobody is left to pick up.
+2. Check the fares and the total, then tap **Confirm and finish**.
+   - **Nonstop and shared start:** everyone still in the car gets out here.
+   - **Flexible:** drop everyone off first.
+   - Someone never showed up? Remove them under **Riders**. They pay nothing.
+3. Everyone's phone shows that the ride is over, and it moves to **History**.
 
 ### 14.2 The Driver Completion Screen
 
-After ending the trip, you see the **Driver Completion Screen** with:
-- Trip summary: starting point, destination, total distance, total duration.
-- List of all passengers who traveled, with their individual fares.
-- Payment status for each passenger (Paid ✅ / Unpaid ❌).
-- Any passengers who haven't marked payment will show as unpaid.
+**Nice drive** shows what you earned, what each rider paid, and your driving so far.
 
 ### 14.3 Understanding Earnings
 
@@ -949,7 +860,7 @@ Note: In the current version, Ridify does not take a commission. The full fare g
 
 ### 15.1 Accessing Your Stats
 
-Go to **Profile** → **Driver Stats** (or the stats section on the Home Screen).
+You see them under **Your driving so far** when you finish a ride. **Earned** and **Spent** are on Home, with every ride behind them in **History**.
 
 ### 15.2 Available Metrics
 
@@ -974,7 +885,7 @@ These stats are calculated via a MongoDB aggregation pipeline on the server and 
 
 ## Chapter 16: In-App Chat System
 
-<p align="center"><img src="assets/screenshots/chatScreenLight.png" width="30%" alt="In-app chat, light"/>&nbsp;&nbsp;<img src="assets/screenshots/chatScreenDark.png" width="30%" alt="In-app chat, dark"/><br/><sub><b>In-app chat</b> · light &amp; dark</sub></p>
+<p align="center"><img src="assets/screenshots/chat.png" width="32%" alt="Chat"/><br/><sub><b>Chat</b></sub></p>
 
 ### 16.1 Overview
 
@@ -993,8 +904,8 @@ Every ride has a dedicated **group chat room**. This allows the driver and all a
 
 ### 16.3 Sending a Message
 
-1. Open the ride from Activity or the Live Tracking Screen.
-2. Tap the **Chat** icon.
+1. Open the ride.
+2. Tap **Chat**.
 3. Type your message (max 1,000 characters, configurable via `CHAT_MAX_LENGTH`).
 4. Tap **Send**.
 
@@ -1002,7 +913,9 @@ Every ride has a dedicated **group chat room**. This allows the driver and all a
 
 | Feature | Description |
 |---------|-------------|
-| **Reply-to** | You can reply to a specific message. The reply includes the original sender's name and text. |
+| **Reply** | Swipe a message to answer it. The reply includes the original sender's name and text. |
+| **Your location** | Send where you are with one tap. The others can open it in their maps app. |
+| **Try again** | A message that didn't go out says so. Tap it to send it again. |
 | **Real-time delivery** | Messages are delivered instantly via Socket.IO to all participants — both through the ride room and direct per-user emission for reliability. |
 | **HTML sanitization** | HTML tags are removed server-side, and the apps only ever show messages as plain text. |
 | **Sender name** | The sender's name is always fetched fresh from the database — not from client input — preventing impersonation. |
@@ -1014,65 +927,38 @@ Every ride has a dedicated **group chat room**. This allows the driver and all a
 - Chat is **disabled** once a ride is `completed` or `cancelled`.
 - The latest 500 messages per ride are kept; older ones roll off.
 - Each message has a maximum length of 1,000 characters (server-enforced).
-- No image or file sharing (text only in the current version).
+- No pictures or files.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
-## Chapter 17: Activity Feed & Ride History
+## Chapter 17: Your Rides & Ride History
 
-<table>
-<tr><th colspan="2">Activity</th><th colspan="2">Ride history</th></tr>
-<tr><td align="center" width="25%"><img src="assets/screenshots/activityScreenLight.png" width="100%" alt="Activity, light"/></td><td align="center" width="25%"><img src="assets/screenshots/activityScreenDark.png" width="100%" alt="Activity, dark"/></td><td align="center" width="25%"><img src="assets/screenshots/historyScreenLight.png" width="100%" alt="Ride history, light"/></td><td align="center" width="25%"><img src="assets/screenshots/historyScreenDark.png" width="100%" alt="Ride history, dark"/></td></tr>
-</table>
+<p align="center"><img src="assets/screenshots/your-rides.png" width="32%" alt="Your rides"/>&nbsp;&nbsp;<img src="assets/screenshots/history.png" width="32%" alt="History"/><br/><sub><b>Your rides</b> · <b>History</b></sub></p>
 
-### 17.1 The Activity Screen
+### 17.1 Your Rides
 
-The Activity tab shows all rides you are involved in, organized by status:
-
-| Category | What's Shown |
+| Section | What's there |
 |----------|-------------|
-| **Active** | Rides you're currently driving or riding in (status: `started`). |
-| **Upcoming** | Rides you've been accepted for that haven't started yet (status: `available`, `accepted`, `full`). |
-| **Pending** | Rides where you have a pending join request. |
-| **Past** | Completed or cancelled rides. |
+| **Happening now** | A ride that is on the road. |
+| **Posted by you** | Rides you offer, with the seats taken and how many people are waiting for an answer. |
+| **Booked** | Rides you're accepted on, and who drives. |
+| **Waiting for a reply** | Rides you asked to join. You can still cancel. |
 
-Each ride card shows the route, driver/rider info, status, and fare.
+### 17.2 History
 
-### 17.2 Pagination
-
-The Activity feed is paginated:
-- Default: 20 rides per page.
-- Maximum: 50 rides per page.
-- Scroll down to load more rides automatically.
-
-### 17.3 The History Screen
-
-The History screen provides a more detailed view of your past rides, focusing on:
-- Complete route maps for each ride.
-- Exact timestamps (started, completed).
-- Fare paid/earned.
-- List of co-passengers.
+Finished and cancelled rides, with the route, date, distance, how long it took, and what you earned or paid. The server deletes them 30 days after the last change.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
-## Chapter 18: Co-Passengers & Community
+## Chapter 18: Who Travelled
 
-<p align="center"><img src="assets/screenshots/passengersTravelledPopupLight.png" width="30%" alt="Co-passengers, light"/>&nbsp;&nbsp;<img src="assets/screenshots/passengersTravelledPopupDark.png" width="30%" alt="Co-passengers, dark"/><br/><sub><b>Co-passengers</b> · light &amp; dark</sub></p>
+<p align="center"><img src="assets/screenshots/who-travelled.png" width="32%" alt="Who travelled"/><br/><sub><b>Who travelled</b></sub></p>
 
-### 18.1 Viewing Your Co-Passengers
-
-From the History screen, tap on any past ride to expand it and see the full list of co-passengers:
-- Their name and verification status.
-- Whether they paid their fare.
-- The segment they traveled (pickup/drop-off locations).
-
-### 18.2 The Co-Passengers Network
-
-Over time, you build a network of people you've shared rides with. The Co-Passengers view aggregates all unique users from your ride history, letting you recognize familiar faces for future trips.
+In **History**, tap the riders of a trip you drove to see who came along, where they got in and out, how far they rode and what they paid.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -1087,7 +973,7 @@ Over time, you build a network of people you've shared rides with. The Co-Passen
 
 ## Chapter 19: Admin Panel Overview
 
-<p align="center"><img src="assets/screenshots/adminDashboardLight.png" width="30%" alt="Admin dashboard, light"/>&nbsp;&nbsp;<img src="assets/screenshots/adminDashboardDark.png" width="30%" alt="Admin dashboard, dark"/><br/><sub><b>Admin dashboard</b> · light &amp; dark</sub></p>
+<p align="center"><img src="assets/screenshots/admin-overview.png" width="32%" alt="Overview"/><br/><sub><b>Overview</b></sub></p>
 
 ### 19.1 What Is the Admin Panel?
 
@@ -1097,16 +983,16 @@ The Admin Panel is a secure, dedicated interface within the Ridify app that is a
 
 1. Log in with an email that is configured as an admin email.
 2. The app automatically detects your admin status from the login response (`isAdmin: true`).
-3. An **Admin** tab appears in the navigation, giving you access to the admin dashboard.
+3. Open **Account** → **Admin panel**.
 
 ### 19.3 Admin Panel Sections
 
 | Section | Purpose |
 |---------|---------|
-| **Dashboard** | High-level platform statistics. |
-| **Users** | Search, view, edit, ban/unban, and delete user accounts. |
+| **Overview** | Numbers, the newest users, who may sign up, and the danger zone. |
+| **Users** | Search, create, edit and delete accounts. |
 | **Rides** | View all rides (active, completed, cancelled), force-cancel, or delete. |
-| **Verifications** | Review pending KYC document submissions, approve or reject. |
+| **Verify** | Look at the IDs people sent, and approve or reject them. |
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -1114,33 +1000,15 @@ The Admin Panel is a secure, dedicated interface within the Ridify app that is a
 
 ## Chapter 20: User Management & Moderation
 
-<table>
-<tr><th colspan="2">Users</th><th colspan="2">User actions</th></tr>
-<tr><td align="center" width="25%"><img src="assets/screenshots/adminUsersLight.png" width="100%" alt="Users, light"/></td><td align="center" width="25%"><img src="assets/screenshots/adminUsersDark.png" width="100%" alt="Users, dark"/></td><td align="center" width="25%"><img src="assets/screenshots/userPopupLight.png" width="100%" alt="User actions, light"/></td><td align="center" width="25%"><img src="assets/screenshots/userPopupDark.png" width="100%" alt="User actions, dark"/></td></tr>
-</table>
+<p align="center"><img src="assets/screenshots/admin-users.png" width="32%" alt="Users"/>&nbsp;&nbsp;<img src="assets/screenshots/admin-user.png" width="32%" alt="One user"/><br/><sub><b>Users</b> · <b>One user</b></sub></p>
 
 ### 20.1 Viewing Users
 
-The Users section displays a paginated, searchable list of all registered users.
-
-| Column | Description |
-|--------|-------------|
-| **Name** | The user's full name. |
-| **Email** | Their registered email address. |
-| **Verified** | Their KYC verification status (None / Pending / Verified). |
-| **Banned** | Whether the account is banned. |
-| **Joined** | Account creation date. |
-
-**Search:** You can search by name or email. The search uses case-insensitive regex matching (with special characters escaped to prevent ReDoS attacks).
-
-**Sort:** Sort by name (alphabetical) or creation date.
+The list shows everyone's name, email, tick and the day they joined. Search by name or email. **Create user** adds an account that can log in right away, without an email code.
 
 ### 20.2 Viewing User Details
 
-Tap on a user to see:
-- Full profile information (name, age, email, verification status).
-- **Stats:** Number of rides as a driver and as a passenger.
-- Their uploaded ID document URL (if any).
+Tap a user to see their age, when they joined, their ID, whether they are verified and the ID photo they sent, if any. **Revoke tick** takes a verification away again.
 
 ### 20.3 Editing a User
 
@@ -1156,7 +1024,9 @@ When you update a user's name, the change is **automatically cascaded** across:
 
 ### 20.4 Banning a User
 
-1. Tap **"Ban"** on a user's profile.
+The app has no ban button. Send `POST /api/admin/users/:id/ban` as an admin.
+
+1. The server looks up the user.
 2. Their `isBanned` field is set to `true`.
 3. **Effect:**
    - The user cannot log in — they receive an "Account suspended" error.
@@ -1165,13 +1035,15 @@ When you update a user's name, the change is **automatically cascaded** across:
 
 ### 20.5 Unbanning a User
 
-1. Tap **"Unban"** on a banned user's profile.
+Send `POST /api/admin/users/:id/unban` as an admin.
+
+1. The server looks up the user.
 2. Their `isBanned` field is set to `false`.
 3. They can log in normally again.
 
 ### 20.6 Deleting a User
 
-1. Tap **"Delete"** on a user's profile.
+1. Tap **Delete user** and confirm.
 2. **Cascade effects:**
    - All active rides where they are the driver are **cancelled**.
    - All co-passengers and requesters on those rides are notified via Socket.IO.
@@ -1181,11 +1053,11 @@ When you update a user's name, the change is **automatically cascaded** across:
 
 ### 20.7 Bulk Delete
 
-Admins can select multiple users and delete them in bulk (max 100 at a time). The admin's own account is protected and cannot be included in a bulk delete.
+Hold a name to choose several people, then delete them together (at most 100 at a time). The admin's own account is protected and cannot be included in a bulk delete.
 
 ### 20.8 Delete All Users
 
-The nuclear option: deletes every user **except the admin** who triggered the action, and all rides. A `database_wiped` event is broadcast to all connected clients.
+In the **Danger zone** on the Overview. It deletes every user **except the admin** who triggered the action, and all rides. A `database_wiped` event is broadcast to all connected clients.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -1193,7 +1065,7 @@ The nuclear option: deletes every user **except the admin** who triggered the ac
 
 ## Chapter 21: Ride Monitoring & Force Controls
 
-<p align="center"><img src="assets/screenshots/adminRidesLight.png" width="30%" alt="Active rides, light"/>&nbsp;&nbsp;<img src="assets/screenshots/adminRidesDark.png" width="30%" alt="Active rides, dark"/><br/><sub><b>Active rides</b> · light &amp; dark</sub></p>
+<p align="center"><img src="assets/screenshots/admin-rides.png" width="32%" alt="Rides"/><br/><sub><b>Rides</b></sub></p>
 
 ### 21.1 Viewing All Rides
 
@@ -1209,7 +1081,7 @@ Rides are displayed with route information (excluding the full route path for pe
 ### 21.2 Force-Cancelling a Ride
 
 If a ride needs to be stopped for safety or policy reasons:
-1. Find the ride and tap **"Force Cancel"**.
+1. Open the ride, tap **Cancel ride** and confirm.
 2. All pending requests are automatically declined.
 3. The ride status changes to `cancelled`.
 4. All participants are notified via Socket.IO with `adminCancelled: true`.
@@ -1228,17 +1100,17 @@ Permanently deletes every ride in the database. An `all_rides_wiped` event is br
 
 ## Chapter 22: KYC Document Verification Workflow
 
-<p align="center"><img src="assets/screenshots/adminVerifyLight.png" width="30%" alt="KYC verification, light"/>&nbsp;&nbsp;<img src="assets/screenshots/adminVerifyDark.png" width="30%" alt="KYC verification, dark"/><br/><sub><b>KYC verification</b> · light &amp; dark</sub></p>
+<p align="center"><img src="assets/screenshots/admin-verify.png" width="32%" alt="Verify"/><br/><sub><b>Verify</b></sub></p>
 
 ### 22.1 The Verification Queue
 
-Navigate to the **Verifications** section to see all users with `verificationStatus: 'pending'`.
+Open **Verify** to see everyone with `verificationStatus: 'pending'`.
 
 ### 22.2 Reviewing a Document
 
 For each pending verification:
-1. The admin can see the user's name, email, and the URL of their uploaded ID document (hosted on Google Drive).
-2. Open the document URL to view the government ID.
+1. The admin can see the user's name, email, and the photo of their ID (stored on Google Drive).
+2. Tap the photo to see it full size.
 3. **Verification checklist:**
    - Is the document a valid government-issued ID?
    - Is the name on the document consistent with the user's registered name?
@@ -1304,13 +1176,14 @@ Ridify follows a **client-server architecture** with four distinct layers:
 | Component | Technology | Purpose |
 |-----------|-----------|---------|
 | UI Framework | Flutter 3.x + Dart | Cross-platform mobile user interface. |
-| State Management | Provider | Reactive state management for real-time updates. |
-| Maps | `flutter_map` + OpenStreetMap | Interactive map rendering. |
+| State | Plain Flutter state and listeners | Each screen keeps its own state and listens for live events. |
+| Maps | `flutter_map` + own drawing in `lib/ui/road_map.dart` | Draws OpenFreeMap road data on the phone, with OpenStreetMap pictures as a backup. |
+| Films | `video_player` | The mountain drive and the turning vehicles, at 60 frames a second. |
 | Location | `geolocator` | Device GPS and permission management. |
 | WebSocket Client | `socket_io_client` | Real-time bidirectional communication. |
 | HTTP Client | `http` | REST API calls. |
 | Token Storage | `flutter_secure_storage` | Encrypted, secure JWT token storage on device. |
-| Geocoding | `nominatim_service` | Convert addresses to coordinates and vice-versa. |
+| Geocoding | `place_search_service`, `location_service` | Convert addresses to coordinates and vice-versa. |
 
 ### 24.2 Backend Layer (Node.js + Express)
 
@@ -1338,6 +1211,7 @@ Ridify follows a **client-server architecture** with four distinct layers:
 | Service | Integration Method | Purpose |
 |---------|--------------------|---------|
 | OSRM | HTTP (public API or self-hosted) | Calculates optimal driving routes between two points. Returns a polyline of GPS coordinates. |
+| OpenFreeMap | HTTP | The road data the app draws its map from. |
 | Nominatim | HTTP (OpenStreetMap) | Forward and reverse geocoding — converting between addresses and GPS coordinates. |
 | EmailJS | HTTP API | Sends OTP emails for sign-up and login. |
 | Google Apps Script | HTTP POST webhook | Uploads KYC identity documents to Google Drive. |
@@ -1525,7 +1399,7 @@ WebSocket connections are also authenticated:
               │     ┌─────────────┐
               │     │   started    │ ← Driver is en route, live tracking active
               │     └──────┬──────┘
-              │            │ Driver taps "End Trip"
+              │            │ Driver taps "Finish"  
               │            ▼
               │     ┌─────────────┐
               │     │  completed   │ ← Trip finished, payments pending
@@ -2088,7 +1962,7 @@ The codebase includes a policy comment noting that before production deployment,
 | Problem | Cause | Solution |
 |---------|-------|----------|
 | Driver's position not updating | WebSocket connection lost or driver's GPS is off. | Check your internet connection. The driver may have entered an area with poor GPS/data. The system will auto-reconnect. |
-| Map not loading | Network issue or OpenStreetMap tile server is slow. | Ensure you have internet connectivity. Try scrolling/zooming the map to trigger tile loading. |
+| Map not loading | No connection, or the map server is slow. | Ensure you have internet connectivity. Try scrolling/zooming the map to trigger tile loading. |
 | "Physical car is full!" error when boarding | The total seats currently occupied by boarded passengers equals `totalSeats`. | A passenger must be dropped off before another can board. |
 
 ### 37.5 Admin Panel Issues
@@ -2120,7 +1994,7 @@ The codebase includes a policy comment noting that before production deployment,
 A: Yes. There are no fees for creating an account, searching for rides, or offering rides. Ridify does not charge a commission on fares.
 
 **Q: Can I use Ridify for daily commuting?**
-A: Absolutely! Ridify is ideal for daily commutes. Publish your route with a recurring departure time, and nearby riders can request to join every day.
+A: Absolutely! Ridify is ideal for daily commutes. Offer your ride up to 7 days ahead, and people going your way can ask to join.
 
 **Q: Do I need to be KYC verified?**
 A: KYC is optional but recommended. Being verified shows a ✅ badge next to your name, which builds trust with other users.
@@ -2137,10 +2011,10 @@ A: No. The app calculates the exact fare split, but payment is settled directly 
 A: If the driver cancels the ride, you'll be notified immediately. If the ride is still in `available` or `accepted` status and the departure time passes, the ride automatically expires after 15 minutes.
 
 **Q: Can I request multiple rides simultaneously?**
-A: Yes. You can have pending requests on multiple rides. However, once you are accepted for one ride, you should cancel your other requests.
+A: Yes. As soon as one driver accepts you, your requests for other rides at the same time are withdrawn for you.
 
 **Q: What if I need to cancel after the driver accepted me?**
-A: The driver can kick you from the ride, or you can contact the driver via chat to arrange the cancellation.
+A: Open the ride and cancel from the **…** menu before it starts. After that, write to the driver in the chat.
 
 ### For Drivers
 
@@ -2151,7 +2025,7 @@ A: Consider your total trip cost (fuel, tolls, wear) and set a fare that is reas
 A: Yes, if you set your route preference to **Flexible**. This allows multiple riders to use the same seat on non-overlapping segments of your route.
 
 **Q: What's the maximum number of seats I can offer?**
-A: 8 seats maximum.
+A: One on a bike, four in a sedan and six in an SUV.
 
 **Q: What happens if a passenger doesn't pay?**
 A: The system logs unpaid passengers, but payment enforcement is currently outside the app. Settle any disputes directly with the passenger.
@@ -2418,49 +2292,25 @@ flutter run
 
 This appendix catalogs every screen in the Ridify Flutter application, its file location, and its purpose.
 
-### C.1 Onboarding & Auth Screens
-
-| Screen | File | Purpose |
+| Screen | File | What it's for |
 |--------|------|---------|
-| **Splash Screen** | `splash_screen.dart` | Animated app intro with logo animation. Checks for existing authentication tokens and routes to Home or Login accordingly. |
-| **Login Screen** | `login_screen.dart` | Email + password login, OTP login toggle, and "Sign Up" link. Handles both authentication methods. |
-
-### C.2 Main App Screens
-
-| Screen | File | Purpose |
-|--------|------|---------|
-| **Home Screen** | `home_screen.dart` | Central hub with "Offer a Ride" and "Find a Ride" cards. Shows driver stats and recent activity. Contains the bottom navigation bar. |
-| **Find Ride Screen** | `find_ride_screen.dart` | Form to enter pickup/destination, date/time, seats, and vehicle type for ride search. Launches the Map Picker for location selection. |
-| **Map Picker Screen** | `map_picker_screen.dart` | Interactive OpenStreetMap with tap-to-select location, search bar (Nominatim geocoding), and GPS current-location button. |
-| **Available Rides Screen** | `available_rides_screen.dart` | Displays search results as ride cards with real-time updates. Includes filter popup. |
-| **Offer Ride Screen** | `offer_ride_screen.dart` | Form to create a new ride: set route, vehicle type, seats, fare, departure time, and route preference. |
-| **Profile Screen** | `profile_screen.dart` | View/edit profile, KYC upload, change password, driver stats, delete account, logout. |
-
-### C.3 Live Ride Screens
-
-| Screen | File | Purpose |
-|--------|------|---------|
-| **Live Tracking Screen** | `live_tracking_screen.dart` | Real-time map with driver position, route polyline, passenger markers. Controls for arrive/board/dropoff/start/end. Adapts UI based on whether user is driver or rider. |
-| **Chat Screen** | `chat_screen.dart` | Per-ride group chat with message list, reply-to support, and real-time message delivery. |
-
-### C.4 Trip Completion Screens
-
-| Screen | File | Purpose |
-|--------|------|---------|
-| **Driver Completing Screen** | `driver_completing_screen.dart` | Shows trip summary, passenger list, payment statuses, and total earnings after the driver ends a ride. |
-| **Rider Completing Screen** | `rider_completing_screen.dart` | Shows trip summary, fare owed, and "Mark as Paid" button after the rider is dropped off. |
-
-### C.5 History & Activity Screens
-
-| Screen | File | Purpose |
-|--------|------|---------|
-| **Ride History Screen** | `ride_history_screen.dart` | Chronological list of past rides with details, fares, and co-passenger popup. |
-
-### C.6 Admin Screen
-
-| Screen | File | Purpose |
-|--------|------|---------|
-| **Admin Panel Screen** | `admin_panel_screen.dart` | Full admin interface: dashboard stats, user management (search, view, edit, ban, unban, delete, bulk delete), ride management (list, filter, force-cancel, delete), and KYC verification workflow. |
+| **Opening, log in, sign up, home** | `root_screen.dart` | One page with one film underneath, so nothing cuts between them. |
+| **Log in and sign up form** | `auth_form.dart` | Password or email code, and new accounts. |
+| **Tabs** | `home_screen.dart` | Holds Home, Rides, History and Account, and the live connection. |
+| **Home** | `home_tab.dart` | Where to?, next ride, Offer a ride, earned and spent. |
+| **Rides** | `rides_tab.dart` | Everything running or still to come. |
+| **History** | `ride_history_screen.dart` | Finished rides, and who travelled. |
+| **Account** | `profile_screen.dart` | Name, age, password, verification, log out, delete. |
+| **Place search** | `place_search_screen.dart` | Type a place, use where you are, or go to the map. |
+| **Map picker** | `map_picker_screen.dart` | Move the map under the pin. |
+| **Find a ride** | `find_ride_screen.dart` | Route, walking distance, date, time and seats. |
+| **Available rides** | `results_screen.dart` | The live list, with sort and filter. |
+| **Offer a ride** | `offer_ride_screen.dart` | Everything about your ride on one page. |
+| **Ride detail** | `requests_screen.dart` | Your ride and the people who asked to join. |
+| **Live ride** | `live_tracking_screen.dart`, `live_panels.dart` | Before the start, the map, and every step until the end. |
+| **Chat** | `chat_screen.dart` | One chat for everyone in the ride. |
+| **Ride finished** | `done_page.dart`, `driver_completing_screen.dart`, `rider_completing_screen.dart` | What was earned or what to pay. |
+| **Admin** | `admin_panel_screen.dart` | Overview, users, rides and ID checks. |
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -2479,7 +2329,9 @@ This appendix catalogs every screen in the Ridify Flutter application, its file 
 | **Admin Service** | `admin_service.dart` | Admin API calls: list/create/update/delete users, list/delete rides, ban/unban, verify/reject KYC, get stats. |
 | **Chat Service** | `chat_service.dart` | Sends chat messages via REST API (Socket.IO handles real-time delivery). |
 | **Location Service** | `location_service.dart` | Manages GPS permissions, gets current location, and streams location updates for live tracking. |
-| **Nominatim Service** | `nominatim_service.dart` | Reverse geocoding: converts GPS coordinates to human-readable addresses via the Nominatim API. |
+| **Weather Service** | `weather_service.dart` | The weather on the way, from Open-Meteo. |
+| **Place Search Service** | `place_search_service.dart` | Finds places by name via the Nominatim API. |
+| **Addresses** | `location_service.dart` | Reverse geocoding: converts GPS coordinates to human-readable addresses via the Nominatim API. |
 | **Config Service** | `config_service.dart` | Fetches server configuration (max field lengths, max fares, etc.) from the `/api/config` endpoint. |
 | **Health Service** | `health_service.dart` | Checks server health via the `/health` endpoint. Used to verify connectivity on app startup. |
 
@@ -2591,7 +2443,7 @@ The API Client (`api_client.dart`) is the backbone of all HTTP communication:
 Ridify's Flutter frontend uses semantic widgets that are compatible with screen readers:
 - All interactive buttons have descriptive labels.
 - Map interactions provide haptic feedback on tap.
-- Color contrast ratios meet WCAG 2.1 AA standards in both Light and Dark themes.
+- Color contrast ratios meet WCAG 2.1 AA standards.
 
 ### G.2 For Users with Limited Connectivity
 
@@ -2603,14 +2455,14 @@ Ridify is designed to work gracefully under poor network conditions:
 | **Ride Search** | Requires internet to query the server. Cached results are not displayed. |
 | **Live Tracking** | Driver location updates pause when connectivity drops and resume automatically upon reconnection. |
 | **Chat** | Messages are sent when connectivity is restored. The app does not display unsent messages. |
-| **Map Tiles** | OpenStreetMap tiles are cached locally by `flutter_map`. Previously viewed areas remain visible offline. |
+| **Map** | Road data is kept on the phone for up to 30 days, so places you looked at before still show. |
 
 ### G.3 For Users Unfamiliar with Technology
 
 The following design choices make Ridify accessible to non-technical users:
 
 1. **Clear iconography:** Every action button uses universally understood icons (➕ for Add, ✕ for Cancel, ✓ for Confirm).
-2. **Progressive disclosure:** The Home Screen shows only two options (Offer/Find). Advanced features are nested in Profile and Activity tabs.
+2. **One thing at a time:** Home asks one question, and a running ride has one big button for the next step.
 3. **Error messages in plain language:** Instead of HTTP status codes, users see messages like "Please wait 5 minutes before requesting another OTP" rather than "HTTP 429 Rate Limited."
 4. **Visual status indicators:** Ride statuses use color-coded badges — green for active, yellow for pending, red for cancelled.
 5. **Confirmation dialogs:** Destructive actions (Delete Account, Cancel Ride, Kick Passenger) always require a confirmation tap.
@@ -2668,6 +2520,7 @@ The current version of Ridify uses English for all user-facing text. The Flutter
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 2.0 | December 2026 | Rewritten for the new app: one page from the opening to Home, a clearer live ride with one button at a time, its own map, a real clock and calendar, and new pictures. |
 | 1.0 | July 2026 | Initial release of the comprehensive user manual. Covers all features of Ridify v1.0 including authentication, ride lifecycle, sweep-line algorithm, admin panel, Socket.IO real-time events, REST API reference, security architecture, and legal policies. |
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
@@ -2677,7 +2530,7 @@ The current version of Ridify uses English for all user-facing text. The Flutter
 
 <img src="frontend/assets/icon.png" width="72" alt="Ridify icon"/>
 
-**Ridify User Manual v1.0** · July 2026
+**Ridify User Manual v2.0** · December 2026
 
 Crafted with ❤️ by **Priyanshu Sharan**
 

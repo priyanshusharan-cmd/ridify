@@ -31,9 +31,11 @@
 
 **Ridify is a real-time, peer-to-peer ride-sharing app.** Drivers who are already making a trip offer their empty seats. Riders going the same way book those seats and pay only for the part of the route they ride.
 
+**Version 2.0 is a complete redesign.** The app opens into a mountain drive that keeps running underneath log in, sign up and home. Offering a ride fits on one page, a running ride has one big button that always says what comes next, and Ridify draws its own clean map. Everything that moves is made for 60 frames a second.
+
 Every ride is live. Drivers stream GPS over WebSockets, riders watch the car approach on the map, and everyone in the car shares a chat. Each step of the trip (request, accept, arrive, board, drop off, pay) is checked by the server and pushed to every phone instantly.
 
-One Flutter codebase runs on **Android, iOS and the web**. It talks to a **Node.js + Express 5 + Socket.IO** backend on **MongoDB**, with an admin panel for moderation and KYC.
+One Flutter codebase runs on **Android and iOS**, and version 1 is still on the web. It talks to a **Node.js + Express 5 + Socket.IO** backend on **MongoDB**, with an admin panel for moderation and KYC.
 
 <br/>
 
@@ -45,10 +47,23 @@ One Flutter codebase runs on **Android, iOS and the web**. It talks to a **Node.
 
 <h2 id="-see-it-in-action">🎥 See it in action</h2>
 
+<table>
+<tr>
+<td align="center" width="50%"><img src="assets/screenshots/splash.webp" width="78%" alt="Ridify opens into a mountain drive and glides into log in"/><br/><sub><b>Opening</b> · the film carries on into log in</sub></td>
+<td align="center" width="50%"><img src="assets/screenshots/home.webp" width="78%" alt="Pulling down on Home makes the car drive while rides are checked"/><br/><sub><b>Pull to refresh</b> · the car drives until the answer is in</sub></td>
+</tr>
+</table>
+
+<details>
+<summary><b>Video demo of version 1</b></summary>
+
+<br/>
+
 <div align="center">
   <video src="https://github.com/user-attachments/assets/3a826832-d1e9-4e3c-9112-752425a210ce" controls="controls" style="max-width: 100%; height: auto;"></video>
 </div>
 
+</details>
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
@@ -79,7 +94,7 @@ Each rider pays for **their own slice of the route**, not an equal share. The se
 <td valign="top">
 
 ### 💬 In-ride chat
-Each ride gets its own chat room for the driver and all co-passengers, with swipe-to-reply threads and messages delivered in real time.
+Each ride gets its own chat for the driver and everyone in the car. Swipe a message to answer it, or send where you are with one tap.
 
 </td>
 </tr>
@@ -106,8 +121,8 @@ A dashboard with live stats, user management, bans, force-cancel, and review of 
 </td>
 <td valign="top">
 
-### 🌗 Light & dark, phone & web
-A monochrome Material theme in both modes. The same `lib/` builds for Android, iOS and a Render-hosted web app.
+### 🎬 Made to move
+A black-and-white look with 3D-rendered cars you can turn with your finger, a road map drawn on the phone, and a real clock and calendar. **Reduce Motion**, Low Power Mode, VoiceOver and large text are all respected.
 
 </td>
 </tr>
@@ -125,11 +140,11 @@ A monochrome Material theme in both modes. The same `lib/` builds for Android, i
 
 | Layer | What lives there |
 |---|---|
-| **Clients** | Flutter app (`frontend/`) with `Provider` state, `ApiClient` (auto-retries after a silent token refresh), `SocketService`, `flutter_secure_storage` and `geolocator`. The web build (`web-app/`) compiles the same `lib/`. |
+| **Clients** | Flutter app (`frontend/`) with `ApiClient` (auto-retries after a silent token refresh), `SocketService`, `flutter_secure_storage` and `geolocator`. The web build (`web-app/`) compiles the same `lib/`. |
 | **Edge** | `helmet`, a locked-down CORS origin, rate limiters counted per account rather than per network (global, rides, wrong logins, OTP emails), a 1 MB JSON cap, the JWT `authenticate` middleware (with a ban check) and an `adminOnly` guard. |
 | **API** | Express 5 routers for `/api/auth`, `/api/rides` and `/api/admin`, plus `/health`. Socket.IO authenticates the JWT during the handshake and auto-joins user, ride and global-search rooms. |
 | **Domain** | Controllers for auth, rides and admin. Route matching and fares live in `utils/routeMatcher.js`, every ride change goes through the lock in `utils/rideStore.js`, seat capacity uses the sweep-line helpers in `utils/rideHelpers.js`, and `winston` handles logging. |
-| **Data & services** | MongoDB (`users`, `rides`, `otpverifications`) with a `2dsphere` index and a 30-day TTL on finished rides. EmailJS sends OTPs and Google Apps Script stores KYC documents. OSM tiles, OSRM and Nominatim are called directly from the app. |
+| **Data & services** | MongoDB (`users`, `rides`, `otpverifications`) with a `2dsphere` index and a 30-day TTL on finished rides. EmailJS sends OTPs and Google Apps Script stores KYC documents. OpenFreeMap, OSRM, Nominatim and Open-Meteo are called directly from the app. |
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/readme/divider-light.svg"/><img src="assets/readme/divider.svg" width="100%" alt=""/></picture>
 
@@ -209,9 +224,9 @@ So a rider covering 40% of a ₹200 trip pays **₹80** per seat. Anyone riding 
 <td valign="top">
 
 - **Flutter** · Dart 3
-- `provider`: state
 - `socket_io_client`: realtime
 - `flutter_map` + `latlong2`: maps
+- `video_player`: the films
 - `geolocator`: GPS
 - `flutter_secure_storage`: tokens
 - `image_picker`: KYC uploads
@@ -237,7 +252,9 @@ So a rider covering 40% of a ₹200 trip pays **₹80** per seat. Anyone riding 
 - **Google Apps Script**: KYC
 - **OSRM**: routing
 - **Nominatim**: geocoding
-- **OpenStreetMap**: tiles
+- **OpenFreeMap**: road data
+- **OpenStreetMap**: backup tiles
+- **Open-Meteo**: weather
 - **GitHub Actions**: CI
 
 </td>
@@ -248,13 +265,13 @@ So a rider covering 40% of a ₹200 trip pays **₹80** per seat. Anyone riding 
 
 ## 📲 Download
 
-Grab the latest build from **[Releases](https://github.com/priyanshusharan-cmd/ridify/releases/latest)**. Each release is built by GitHub Actions from the tagged commit.
+Get version 2 from the **[v2.0.0 release](https://github.com/priyanshusharan-cmd/ridify/releases/tag/v2.0.0)**. It takes the place of version 1 on your phone and keeps your account and rides. Each release is built by GitHub Actions from the tagged commit.
 
 | Platform | File | How to install |
 |---|---|---|
-| Android | `Ridify-vX.Y.Z.apk` | Open the APK on your phone and allow *Install unknown apps* when prompted. |
-| iOS | `Ridify-vX.Y.Z.ipa` | Unsigned build. Sideload it with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using your Apple ID, or build from source with Xcode. |
-| Web | — | [ridify.onrender.com](https://ridify.onrender.com) |
+| Android | `Ridify-v2.0.0.apk` | Open the APK on your phone and allow *Install unknown apps* when prompted. |
+| iOS | `Ridify-v2.0.0.ipa` | Unsigned build. Sideload it with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using your Apple ID, or build from source with Xcode. |
+| Web | — | [ridify.onrender.com](https://ridify.onrender.com) still runs version 1 |
 
 `SHA256SUMS.txt` in each release lets you verify the files.
 
@@ -267,7 +284,7 @@ Grab the latest build from **[Releases](https://github.com/priyanshusharan-cmd/r
 **1. Clone**
 
 ```bash
-git clone https://github.com/priyanshusharan-cmd/ridify.git
+git clone -b v2.0.0 https://github.com/priyanshusharan-cmd/ridify.git
 cd ridify
 ```
 
@@ -374,12 +391,12 @@ ridify/
 │   └── utils/               rideHelpers (sweep-line) · jwt · otp · logger · validators
 ├── frontend/                Flutter app (Android · iOS · desktop)
 │   └── lib/
-│       ├── core/            theme · providers · socket_service · constants
-│       ├── screens/         home · find/offer · live tracking · chat · admin …
-│       ├── services/        api_client · auth · ride · location · nominatim …
-│       └── widgets/         swipe_to_reply · address_search · verified_badge …
+│       ├── core/            ride_view · trip_plan · socket_service · constants
+│       ├── screens/         opening · home · find/offer · live ride · chat · admin
+│       ├── services/        api_client · auth · ride · location · weather …
+│       └── ui/              film · road_map · when_sheet · motion · controls …
 ├── web-app/                 isolated Flutter-web build for Render
-├── assets/screenshots/             light & dark captures used below
+├── assets/screenshots/             the iPhone 18 Pro captures used below
 ├── render.yaml              one-click Render blueprint
 └── USER_MANUAL.md           the full user guide
 ```
@@ -415,39 +432,37 @@ ridify/
 
 ## 📸 Screenshots
 
-Every screen ships in **light** and **dark**. Expand a section to browse.
+Every screen of version 2.0 on an **iPhone 18 Pro**, in full resolution. Expand a section to browse, and click a picture to see it full size.
 
 <details>
-<summary><strong>🎬 Onboarding & Auth</strong></summary>
+<summary><strong>🎬 Opening & Account</strong></summary>
 
 <br>
 
-<h4 align="center">Splash Screen</h4>
+<h4 align="center">Opening &nbsp;·&nbsp; Log in</h4>
 
 <p align="center">
-<img src="assets/screenshots/splashScreenLightGIF.gif" width="38%"/>
+<img src="assets/screenshots/splash.png" width="38%" alt="Opening"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/splashScreenDarkGIF.gif" width="38%"/>
+<img src="assets/screenshots/login.png" width="38%" alt="Log in"/>
 </p>
 
 <br>
 
-<h4 align="center">Login</h4>
+<h4 align="center">Sign up &nbsp;·&nbsp; Account</h4>
 
 <p align="center">
-<img src="assets/screenshots/loginScreenLight.png" width="38%"/>
+<img src="assets/screenshots/signup.png" width="38%" alt="Sign up"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/loginScreenDark.png" width="38%"/>
+<img src="assets/screenshots/account.png" width="38%" alt="Account"/>
 </p>
 
 <br>
 
-<h4 align="center">Sign Up</h4>
+<h4 align="center">Get verified</h4>
 
 <p align="center">
-<img src="assets/screenshots/signupScreenLight.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/signupScreenDark.png" width="38%"/>
+<img src="assets/screenshots/get-verified.png" width="38%" alt="Get verified"/>
 </p>
 
 <br>
@@ -455,66 +470,44 @@ Every screen ships in **light** and **dark**. Expand a section to browse.
 </details>
 
 <details>
-<summary><strong>🏠 Home & Ride Discovery</strong></summary>
+<summary><strong>🏠 Home & Finding a Ride</strong></summary>
 
 <br>
 
-<h4 align="center">Home Screen</h4>
+<h4 align="center">Home &nbsp;·&nbsp; Find a ride</h4>
 
 <p align="center">
-<img src="assets/screenshots/homeScreenLightGIF.gif" width="38%"/>
+<img src="assets/screenshots/home.png" width="38%" alt="Home"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/homeScreenDarkGIF.gif" width="38%"/>
+<img src="assets/screenshots/find-a-ride.png" width="38%" alt="Find a ride"/>
 </p>
 
 <br>
 
-<h4 align="center">Offer a Ride</h4>
+<h4 align="center">Pick on the map &nbsp;·&nbsp; Date and time</h4>
 
 <p align="center">
-<img src="assets/screenshots/offerRideLight.png" width="38%"/>
+<img src="assets/screenshots/pick-on-map.png" width="38%" alt="Pick on the map"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/offerRideDark.png" width="38%"/>
+<img src="assets/screenshots/when.png" width="38%" alt="Date and time"/>
 </p>
 
 <br>
 
-<h4 align="center">Location Picker</h4>
+<h4 align="center">Available rides &nbsp;·&nbsp; Sort and filter</h4>
 
 <p align="center">
-<img src="assets/screenshots/locationPickerScreenLight.png" width="38%"/>
+<img src="assets/screenshots/available-rides.png" width="38%" alt="Available rides"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/locationPickerScreenDark.png" width="38%"/>
+<img src="assets/screenshots/sort-and-filter.png" width="38%" alt="Sort and filter"/>
 </p>
 
 <br>
 
-<h4 align="center">Find a Ride</h4>
+<h4 align="center">No rides yet</h4>
 
 <p align="center">
-<img src="assets/screenshots/findRIdeLight.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/findRideDark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Available Rides</h4>
-
-<p align="center">
-<img src="assets/screenshots/availableRidesScreenLight.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/availableRidesScreenDark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Filters</h4>
-
-<p align="center">
-<img src="assets/screenshots/filtersPopupLight.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/filtersPopupDark.png" width="38%"/>
+<img src="assets/screenshots/no-rides.png" width="38%" alt="No rides yet"/>
 </p>
 
 <br>
@@ -522,123 +515,26 @@ Every screen ships in **light** and **dark**. Expand a section to browse.
 </details>
 
 <details>
-<summary><strong>📋 Activity & Ride Details</strong></summary>
+<summary><strong>🚗 Offering a Ride</strong></summary>
 
 <br>
 
-<h4 align="center">Activity Screen</h4>
+<h4 align="center">Offer a ride &nbsp;·&nbsp; SUV</h4>
 
 <p align="center">
-<img src="assets/screenshots/activityScreenLight.png" width="38%"/>
+<img src="assets/screenshots/offer-a-ride.png" width="38%" alt="Offer a ride"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/activityScreenDark.png" width="38%"/>
+<img src="assets/screenshots/offer-suv.png" width="38%" alt="SUV"/>
 </p>
 
 <br>
 
-<h4 align="center">Ride Details</h4>
+<h4 align="center">Bike &nbsp;·&nbsp; Ride detail</h4>
 
 <p align="center">
-<img src="assets/screenshots/rideDetailScreenLight.png" width="38%"/>
+<img src="assets/screenshots/offer-bike.png" width="38%" alt="Bike"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/rideDetailScreenDark.png" width="38%"/>
-</p>
-
-<br>
-
-</details>
-
-<details>
-<summary><strong>🚦 Live Ride Tracking</strong></summary>
-
-<br>
-
-<h4 align="center">Driver — Ride Started</h4>
-
-<p align="center">
-<img src="assets/screenshots/liveRideScreenDriver1Light.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/liveRideScreenDriver1Dark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Rider — Waiting for Pickup</h4>
-
-<p align="center">
-<img src="assets/screenshots/liveRideScreenRider1Light.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/liveRideScreenRider1Dark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Driver — At Boarding Point</h4>
-
-<p align="center">
-<img src="assets/screenshots/liveRideScreenDriver2Light.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/liveRideScreenDriver2Dark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Rider — Driver Arrived</h4>
-
-<p align="center">
-<img src="assets/screenshots/liveRideScreenRider2Light.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/liveRideScreenRider2Dark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Driver — Rider Boarded</h4>
-
-<p align="center">
-<img src="assets/screenshots/liveRideScreenDriver3Light.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/liveRideScreenDriver3Dark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Rider — In Transit</h4>
-
-<p align="center">
-<img src="assets/screenshots/liveRideScreenRider3Light.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/liveRideScreenRider3Dark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">In-app Chat</h4>
-
-<p align="center">
-<img src="assets/screenshots/chatScreenLight.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/chatScreenDark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Driver — Trip Complete</h4>
-
-<p align="center">
-<img src="assets/screenshots/driverCompletionScreenLight.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/driverCompletionScreenDark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Rider — Trip Complete</h4>
-
-<p align="center">
-<img src="assets/screenshots/riderCompletionScreenLight.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/riderCompletionScreenDark.png" width="38%"/>
+<img src="assets/screenshots/ride-detail.png" width="38%" alt="Ride detail"/>
 </p>
 
 <br>
@@ -646,36 +542,108 @@ Every screen ships in **light** and **dark**. Expand a section to browse.
 </details>
 
 <details>
-<summary><strong>📜 History & Profile</strong></summary>
+<summary><strong>🚦 Live Ride: Driver</strong></summary>
 
 <br>
 
-<h4 align="center">Ride History</h4>
+<h4 align="center">Before the start &nbsp;·&nbsp; Next stop</h4>
 
 <p align="center">
-<img src="assets/screenshots/historyScreenLight.png" width="38%"/>
+<img src="assets/screenshots/before-start-driver.png" width="38%" alt="Before the start"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/historyScreenDark.png" width="38%"/>
+<img src="assets/screenshots/live-driver-next-stop.png" width="38%" alt="Next stop"/>
 </p>
 
 <br>
 
-<h4 align="center">Co-Passengers</h4>
+<h4 align="center">At the pickup &nbsp;·&nbsp; At the drop</h4>
 
 <p align="center">
-<img src="assets/screenshots/passengersTravelledPopupLight.png" width="38%"/>
+<img src="assets/screenshots/live-driver-arrived.png" width="38%" alt="At the pickup"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/passengersTravelledPopupDark.png" width="38%"/>
+<img src="assets/screenshots/live-driver-drop-off.png" width="38%" alt="At the drop"/>
 </p>
 
 <br>
 
-<h4 align="center">Profile</h4>
+<h4 align="center">Collect &nbsp;·&nbsp; End ride</h4>
 
 <p align="center">
-<img src="assets/screenshots/profileScreenLight.png" width="38%"/>
+<img src="assets/screenshots/collect.png" width="38%" alt="Collect"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/profileScreenDark.png" width="38%"/>
+<img src="assets/screenshots/end-ride.png" width="38%" alt="End ride"/>
+</p>
+
+<br>
+
+<h4 align="center">Nice drive &nbsp;·&nbsp; Riders</h4>
+
+<p align="center">
+<img src="assets/screenshots/finished-driver.png" width="38%" alt="Nice drive"/>
+&nbsp;&nbsp;
+<img src="assets/screenshots/riders.png" width="38%" alt="Riders"/>
+</p>
+
+<br>
+
+</details>
+
+<details>
+<summary><strong>🧍 Live Ride: Rider</strong></summary>
+
+<br>
+
+<h4 align="center">Booked &nbsp;·&nbsp; On the way</h4>
+
+<p align="center">
+<img src="assets/screenshots/before-start-rider.png" width="38%" alt="Booked"/>
+&nbsp;&nbsp;
+<img src="assets/screenshots/live-rider-on-the-way.png" width="38%" alt="On the way"/>
+</p>
+
+<br>
+
+<h4 align="center">Board now &nbsp;·&nbsp; On the road</h4>
+
+<p align="center">
+<img src="assets/screenshots/live-rider-board-now.png" width="38%" alt="Board now"/>
+&nbsp;&nbsp;
+<img src="assets/screenshots/live-rider-on-board.png" width="38%" alt="On the road"/>
+</p>
+
+<br>
+
+<h4 align="center">You’ve arrived &nbsp;·&nbsp; Chat</h4>
+
+<p align="center">
+<img src="assets/screenshots/finished-rider.png" width="38%" alt="You’ve arrived"/>
+&nbsp;&nbsp;
+<img src="assets/screenshots/chat.png" width="38%" alt="Chat"/>
+</p>
+
+<br>
+
+</details>
+
+<details>
+<summary><strong>📜 Rides & History</strong></summary>
+
+<br>
+
+<h4 align="center">Your rides &nbsp;·&nbsp; History</h4>
+
+<p align="center">
+<img src="assets/screenshots/your-rides.png" width="38%" alt="Your rides"/>
+&nbsp;&nbsp;
+<img src="assets/screenshots/history.png" width="38%" alt="History"/>
+</p>
+
+<br>
+
+<h4 align="center">Who travelled</h4>
+
+<p align="center">
+<img src="assets/screenshots/who-travelled.png" width="38%" alt="Who travelled"/>
 </p>
 
 <br>
@@ -687,52 +655,30 @@ Every screen ships in **light** and **dark**. Expand a section to browse.
 
 <br>
 
-<h4 align="center">Admin Dashboard</h4>
+<h4 align="center">Overview &nbsp;·&nbsp; Users</h4>
 
 <p align="center">
-<img src="assets/screenshots/adminDashboardLight.png" width="38%"/>
+<img src="assets/screenshots/admin-overview.png" width="38%" alt="Overview"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/adminDashboardDark.png" width="38%"/>
+<img src="assets/screenshots/admin-users.png" width="38%" alt="Users"/>
 </p>
 
 <br>
 
-<h4 align="center">Admin — Users</h4>
+<h4 align="center">One user &nbsp;·&nbsp; Rides</h4>
 
 <p align="center">
-<img src="assets/screenshots/adminUsersLight.png" width="38%"/>
+<img src="assets/screenshots/admin-user.png" width="38%" alt="One user"/>
 &nbsp;&nbsp;
-<img src="assets/screenshots/adminUsersDark.png" width="38%"/>
+<img src="assets/screenshots/admin-rides.png" width="38%" alt="Rides"/>
 </p>
 
 <br>
 
-<h4 align="center">Admin — User Actions</h4>
+<h4 align="center">ID checks</h4>
 
 <p align="center">
-<img src="assets/screenshots/userPopupLight.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/userPopupDark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Admin — Active Rides</h4>
-
-<p align="center">
-<img src="assets/screenshots/adminRidesLight.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/adminRidesDark.png" width="38%"/>
-</p>
-
-<br>
-
-<h4 align="center">Admin — KYC Verification</h4>
-
-<p align="center">
-<img src="assets/screenshots/adminVerifyLight.png" width="38%"/>
-&nbsp;&nbsp;
-<img src="assets/screenshots/adminVerifyDark.png" width="38%"/>
+<img src="assets/screenshots/admin-verify.png" width="38%" alt="ID checks"/>
 </p>
 
 <br>

@@ -50,4 +50,25 @@ class HealthService {
     }
     return result;
   }
+
+  /// Waits until a sleeping server is awake.
+  ///
+  /// While it starts, Render keeps the request waiting or answers 502 straight
+  /// away, so any answer means: keep going, for up to [patience]. No answer at
+  /// all three times in a row means there is no way to reach it.
+  Future<BackendStatus> waitUntilAwake({
+    Duration patience = const Duration(seconds: 80),
+    Duration perAttemptTimeout = const Duration(seconds: 25),
+    Duration retryDelay = const Duration(seconds: 2),
+  }) async {
+    final waited = Stopwatch()..start();
+    var silent = 0;
+    while (true) {
+      final status = await checkBackend(attempts: 1, perAttemptTimeout: perAttemptTimeout);
+      if (status == BackendStatus.up) return status;
+      silent = status == BackendStatus.unreachable ? silent + 1 : 0;
+      if (silent >= 3 || waited.elapsed > patience) return status;
+      await Future<void>.delayed(retryDelay);
+    }
+  }
 }
