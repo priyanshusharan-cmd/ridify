@@ -56,6 +56,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> with TickerProviderSt
     if (!mounted) return;
     setState(() => _locating = false);
     if (p != null) {
+      // Also right when the map isn't there yet: it opens at this spot
+      _spot = LatLng(p.latitude, p.longitude);
+      _name();
       glideTo(LatLng(p.latitude, p.longitude), zoom: 16);
     } else if (!quiet) {
       Toast.bad(context, 'Turn on location for Ridify in Settings to use this.');
@@ -128,18 +131,21 @@ class _MapPickerScreenState extends State<MapPickerScreen> with TickerProviderSt
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: FlutterMap(
-                    mapController: map,
-                    options: MapOptions(
-                      initialCenter: _spot,
-                      initialZoom: 16,
-                      minZoom: 4,
-                      maxZoom: 19,
-                      backgroundColor: MapTiles.blank,
-                      backgroundGridOptions: null,
-                      onPositionChanged: _moved,
+                  child: AfterOpening(
+                    until: const ColoredBox(color: MapTiles.blank),
+                    child: FlutterMap(
+                      mapController: map,
+                      options: MapOptions(
+                        initialCenter: _spot,
+                        initialZoom: 16,
+                        minZoom: 4,
+                        maxZoom: 19,
+                        backgroundColor: MapTiles.blank,
+                        backgroundGridOptions: null,
+                        onPositionChanged: _moved,
+                      ),
+                      children: const [MapTiles()],
                     ),
-                    children: const [MapTiles()],
                   ),
                 ),
                 const MapVeil(),

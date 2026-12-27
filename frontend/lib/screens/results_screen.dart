@@ -652,48 +652,51 @@ class _LookingState extends State<_Looking> with TickerProviderStateMixin, MapGl
             children: [
               Positioned.fill(
                 child: ExcludeSemantics(
-                  child: FlutterMap(
-                    mapController: map,
-                    options: MapOptions(
-                      initialCameraFit: CameraFit.coordinates(
-                        coordinates: [q.from.at, q.to.at],
-                        padding: EdgeInsets.fromLTRB(60, top + 66, 60, 76),
-                        maxZoom: 15,
+                  child: AfterOpening(
+                    until: const ColoredBox(color: MapTiles.blank),
+                    child: FlutterMap(
+                      mapController: map,
+                      options: MapOptions(
+                        initialCameraFit: CameraFit.coordinates(
+                          coordinates: [q.from.at, q.to.at],
+                          padding: EdgeInsets.fromLTRB(60, top + 66, 60, 76),
+                          maxZoom: 15,
+                        ),
+                        backgroundColor: MapTiles.blank,
+                        backgroundGridOptions: null,
+                        interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
                       ),
-                      backgroundColor: MapTiles.blank,
-                      backgroundGridOptions: null,
-                      interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
+                      children: [
+                        const MapTiles(),
+                        AnimatedBuilder(
+                          animation: _run,
+                          builder: (context, _) {
+                            if (_road.isEmpty) return const SizedBox.shrink();
+                            // Drives there, waits a moment, sets off again
+                            final (at, heading, done) = _at(Curves.easeInOut.transform((_run.value / .86).clamp(0, 1)));
+                            return Stack(
+                              children: [
+                                PolylineLayer(
+                                  polylines: [
+                                    roadLine(_road, color: const Color(0xFF9A9A9A)),
+                                    roadLine(done),
+                                  ],
+                                ),
+                                MarkerLayer(
+                                  markers: [
+                                    spotMarker(q.from.at, start: true),
+                                    spotMarker(q.to.at, start: false),
+                                    carMarker(at, heading, length: 54),
+                                  ],
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                        if (_road.isEmpty)
+                          MarkerLayer(markers: [spotMarker(q.from.at, start: true), spotMarker(q.to.at, start: false)]),
+                      ],
                     ),
-                    children: [
-                      const MapTiles(),
-                      AnimatedBuilder(
-                        animation: _run,
-                        builder: (context, _) {
-                          if (_road.isEmpty) return const SizedBox.shrink();
-                          // Drives there, waits a moment, sets off again
-                          final (at, heading, done) = _at(Curves.easeInOut.transform((_run.value / .86).clamp(0, 1)));
-                          return Stack(
-                            children: [
-                              PolylineLayer(
-                                polylines: [
-                                  roadLine(_road, color: const Color(0xFF9A9A9A)),
-                                  roadLine(done),
-                                ],
-                              ),
-                              MarkerLayer(
-                                markers: [
-                                  spotMarker(q.from.at, start: true),
-                                  spotMarker(q.to.at, start: false),
-                                  carMarker(at, heading, length: 54),
-                                ],
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                      if (_road.isEmpty)
-                        MarkerLayer(markers: [spotMarker(q.from.at, start: true), spotMarker(q.to.at, start: false)]),
-                    ],
                   ),
                 ),
               ),

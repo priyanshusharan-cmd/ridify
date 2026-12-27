@@ -15,6 +15,7 @@ void main() async {
   await dotenv.load(fileName: ".env");
 
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
   runApp(const MyApp());
 }
 

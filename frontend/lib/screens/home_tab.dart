@@ -329,48 +329,58 @@ class _Where extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    return Pressable(
-      onTap: onTap,
-      label: 'Where to? Find a ride',
-      radius: Corner.card,
-      child: Container(
-        height: 70,
-        padding: const EdgeInsets.only(left: 19, right: 13),
-        decoration: BoxDecoration(
-          color: c.bg,
-          borderRadius: BorderRadius.circular(Corner.card),
-          boxShadow: const [
-            BoxShadow(color: Color(0x1A000000), blurRadius: 2, offset: Offset(0, 1)),
-            BoxShadow(color: Color(0x21000000), blurRadius: 26, offset: Offset(0, 8)),
-          ],
-        ),
-        child: Row(
-          children: [
-            RIcon(Ic.search, size: 25, color: c.ink, weight: 2.5),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Text('Where to?', style: T.of(23, 750, color: c.ink, height: 1.2, track: -.02)),
+    // Two buttons side by side, so a screen reader finds both
+    return Stack(
+      alignment: Alignment.centerRight,
+      children: [
+        Pressable(
+          onTap: onTap,
+          label: 'Where to? Find a ride',
+          radius: Corner.card,
+          child: Container(
+            height: 70,
+            padding: const EdgeInsets.only(left: 19, right: 13),
+            decoration: BoxDecoration(
+              color: c.bg,
+              borderRadius: BorderRadius.circular(Corner.card),
+              boxShadow: const [
+                BoxShadow(color: Color(0x1A000000), blurRadius: 2, offset: Offset(0, 1)),
+                BoxShadow(color: Color(0x21000000), blurRadius: 26, offset: Offset(0, 8)),
+              ],
             ),
-            Pressable(
-              onTap: onWhen,
-              label: 'Today, change the day',
-              radius: 22,
-              child: Container(
-                height: 44,
-                padding: const EdgeInsets.symmetric(horizontal: 15),
-                decoration: BoxDecoration(color: c.soft, borderRadius: BorderRadius.circular(22)),
-                child: Row(
-                  children: [
-                    RIcon(Ic.clock, size: 17, color: c.ink, weight: 2.3),
-                    const SizedBox(width: 6),
-                    Text('Today', style: T.of(15, 700, color: c.ink, height: 1.2)),
-                  ],
+            child: Row(
+              children: [
+                RIcon(Ic.search, size: 25, color: c.ink, weight: 2.5),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Text('Where to?', style: T.of(23, 750, color: c.ink, height: 1.2, track: -.02)),
                 ),
+              ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(right: 13),
+          child: Pressable(
+            onTap: onWhen,
+            label: 'Today, change the day',
+            radius: 22,
+            child: Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 15),
+              decoration: BoxDecoration(color: c.soft, borderRadius: BorderRadius.circular(22)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  RIcon(Ic.clock, size: 17, color: c.ink, weight: 2.3),
+                  const SizedBox(width: 6),
+                  Text('Today', style: T.of(15, 700, color: c.ink, height: 1.2)),
+                ],
               ),
             ),
-          ],
+          ),
         ),
-      ),
+      ],
     );
   }
 }

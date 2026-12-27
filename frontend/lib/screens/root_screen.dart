@@ -104,21 +104,34 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
   Stage _from = Stage.splash;
   Account? _account;
 
+  /// The log in form is being drawn ahead of time.
+  bool _warm = false;
+
   /// How far the page under the film has been scrolled or pulled.
   final _shift = ValueNotifier<double>(0);
 
   @override
   void initState() {
     super.initState();
+    // The phone keeps showing its launch picture until the same picture is
+    // ready here, so nothing flashes white in between
+    WidgetsBinding.instance.deferFirstFrame();
     _open();
   }
+
+  bool _shown = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final calm = Motion.calm(context);
-    precacheImage(const AssetImage('assets/film/drive.webp'), context);
-    precacheImage(const AssetImage('assets/film/rest.webp'), context);
+    if (!_shown) {
+      _shown = true;
+      precacheImage(const AssetImage('assets/film/drive.webp'), context)
+          .timeout(const Duration(milliseconds: 700), onTimeout: () {})
+          .whenComplete(WidgetsBinding.instance.allowFirstFrame)
+          .then((_) => mounted ? precacheImage(const AssetImage('assets/film/rest.webp'), context) : null);
+    }
     MountainFilm.instance.load(calm: calm);
     // Covered by another page: the film rests too
     MountainFilm.instance.covered = !TickerMode.valuesOf(context).enabled;
@@ -131,9 +144,14 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
     unawaited(HealthService().pingServer());
     final started = DateTime.now();
     final account = await Account.saved();
+    if (account == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (mounted) setState(() => _warm = true);
+    }
     final left = const Duration(milliseconds: 1700) - DateTime.now().difference(started);
     if (left > Duration.zero) await Future<void>.delayed(left);
     if (!mounted) return;
+    _warm = false;
     _account = account;
     _go(account == null ? Stage.login : Stage.home);
   }
@@ -253,6 +271,19 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
           child: ClipRect(
             child: Stack(
               children: [
+                // The form is drawn once behind the film, where nobody sees it.
+                // Its letters are ready then, and it can slide up without a hitch.
+                if (_warm && MountainFilm.instance.ready)
+                  Positioned.fill(
+                    child: ExcludeSemantics(
+                      child: ExcludeFocus(
+                        child: MediaQuery(
+                          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+                          child: AuthForm(signup: false, leaving: false, lift: 0, onSwitch: (_) {}, onSignedIn: (_) {}),
+                        ),
+                      ),
+                    ),
+                  ),
                 Positioned.fill(
                   child: AnimatedBuilder(
                     animation: Listenable.merge([_move, _shift]),

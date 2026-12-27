@@ -644,49 +644,53 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
     return Stack(
       children: [
         Positioned.fill(
-          child: FlutterMap(
-            mapController: map,
-            options: MapOptions(
-              initialCenter: first,
-              initialZoom: 14.5,
-              maxZoom: 19,
-              backgroundColor: MapTiles.blank,
-              backgroundGridOptions: null,
-              onMapReady: () => WidgetsBinding.instance.addPostFrameCallback((_) => _frame()),
-              onPositionChanged: (_, byHand) {
-                if (!byHand) return;
-                stopGlide();
-                _following.value = false;
-              },
+          child: AfterOpening(
+            until: const ColoredBox(color: MapTiles.blank),
+            child: FlutterMap(
+              mapController: map,
+              options: MapOptions(
+                initialCenter: first,
+                initialZoom: 14.5,
+                maxZoom: 19,
+                backgroundColor: MapTiles.blank,
+                backgroundGridOptions: null,
+                onMapReady: () => WidgetsBinding.instance.addPostFrameCallback((_) => _frame()),
+                onPositionChanged: (_, byHand) {
+                  if (!byHand) return;
+                  stopGlide();
+                  _following.value = false;
+                },
+              ),
+              children: [
+                const MapTiles(),
+                ListenableBuilder(
+                  listenable: Listenable.merge([_road, _trailGrew]),
+                  builder: (context, _) => PolylineLayer(
+                    polylines: [
+                      if (_trail.length > 2) roadLine(_trail.sublist(0, _trail.length - 1), color: _behind),
+                      if (_road.rest.length > 1) roadLine(_road.rest),
+                    ],
+                  ),
+                ),
+                // Only the short bits next to the car change on every frame
+                ListenableBuilder(
+                  listenable: _car,
+                  builder: (context, _) => PolylineLayer(
+                    polylines: [
+                      if (_car.at != null && _trail.length > 1)
+                        roadLine([_trail[_trail.length - 2], _car.at!], color: _behind),
+                      if (_car.at != null && _road.rest.isNotEmpty) roadLine([_car.at!, _road.rest.first]),
+                    ],
+                  ),
+                ),
+                MarkerLayer(markers: _marks(r)),
+                ListenableBuilder(
+                  listenable: _car,
+                  builder: (context, _) =>
+                      MarkerLayer(markers: [if (_car.at != null) carMarker(_car.at!, _car.heading)]),
+                ),
+              ],
             ),
-            children: [
-              const MapTiles(),
-              ListenableBuilder(
-                listenable: Listenable.merge([_road, _trailGrew]),
-                builder: (context, _) => PolylineLayer(
-                  polylines: [
-                    if (_trail.length > 2) roadLine(_trail.sublist(0, _trail.length - 1), color: _behind),
-                    if (_road.rest.length > 1) roadLine(_road.rest),
-                  ],
-                ),
-              ),
-              // Only the short bits next to the car change on every frame
-              ListenableBuilder(
-                listenable: _car,
-                builder: (context, _) => PolylineLayer(
-                  polylines: [
-                    if (_car.at != null && _trail.length > 1)
-                      roadLine([_trail[_trail.length - 2], _car.at!], color: _behind),
-                    if (_car.at != null && _road.rest.isNotEmpty) roadLine([_car.at!, _road.rest.first]),
-                  ],
-                ),
-              ),
-              MarkerLayer(markers: _marks(r)),
-              ListenableBuilder(
-                listenable: _car,
-                builder: (context, _) => MarkerLayer(markers: [if (_car.at != null) carMarker(_car.at!, _car.heading)]),
-              ),
-            ],
           ),
         ),
         const MapVeil(),
@@ -905,7 +909,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with TickerProv
       title: mine.boarded ? 'To ${placeName(mine.to)}' : (mine.arrived ? '$driver is here' : '$driver is on the way'),
       sub: mine.boarded
           ? [
-              placeDetail(mine.to),
+              placeDetail(mine.to).split(', ').first,
               if (mine.distance > 0) '${mine.distance.toStringAsFixed(1)} km',
             ].where((s) => s.isNotEmpty).join(', ')
           : (mine.arrived ? 'Look for the $vehicle at ${placeName(mine.from)}' : 'Wait at ${placeName(mine.from)}'),

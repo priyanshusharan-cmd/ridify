@@ -40,7 +40,7 @@ class RouteCard extends StatelessWidget {
             _PlaceRow(
               from,
               start: true,
-              empty: locating ? 'Finding where you are' : 'Where from?',
+              empty: locating ? 'Finding you' : 'Where from?',
               busy: locating,
               onTap: onFrom,
               onMap: onFromMap,

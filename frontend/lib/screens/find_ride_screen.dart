@@ -220,31 +220,34 @@ class _WalkState extends State<_Walk> with TickerProviderStateMixin, MapGlide {
                         children: [
                           Positioned.fill(
                             child: ExcludeSemantics(
-                              child: FlutterMap(
-                                mapController: map,
-                                options: MapOptions(
-                                  initialCenter: at,
-                                  initialZoom: _zoomFor(widget.metres, at.latitude),
-                                  backgroundColor: MapTiles.blank,
-                                  backgroundGridOptions: null,
-                                  interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
-                                ),
-                                children: [
-                                  const MapTiles(),
-                                  CircleLayer(
-                                    circles: [
-                                      CircleMarker(
-                                        point: at,
-                                        radius: widget.metres,
-                                        useRadiusInMeter: true,
-                                        color: const Color(0x24000000),
-                                        borderColor: Colors.black,
-                                        borderStrokeWidth: 2,
-                                      ),
-                                    ],
+                              child: AfterOpening(
+                                until: const ColoredBox(color: MapTiles.blank),
+                                child: FlutterMap(
+                                  mapController: map,
+                                  options: MapOptions(
+                                    initialCenter: at,
+                                    initialZoom: _zoomFor(widget.metres, at.latitude),
+                                    backgroundColor: MapTiles.blank,
+                                    backgroundGridOptions: null,
+                                    interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
                                   ),
-                                  MarkerLayer(markers: [spotMarker(at, start: true)]),
-                                ],
+                                  children: [
+                                    const MapTiles(),
+                                    CircleLayer(
+                                      circles: [
+                                        CircleMarker(
+                                          point: at,
+                                          radius: widget.metres,
+                                          useRadiusInMeter: true,
+                                          color: const Color(0x24000000),
+                                          borderColor: Colors.black,
+                                          borderStrokeWidth: 2,
+                                        ),
+                                      ],
+                                    ),
+                                    MarkerLayer(markers: [spotMarker(at, start: true)]),
+                                  ],
+                                ),
                               ),
                             ),
                           ),

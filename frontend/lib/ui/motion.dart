@@ -122,3 +122,49 @@ class Handover extends StatelessWidget {
     child: child,
   );
 }
+
+/// Waits with something heavy, such as a map, until the screen has finished
+/// sliding in. The slide stays smooth and nobody notices the wait.
+class AfterOpening extends StatefulWidget {
+  const AfterOpening({super.key, required this.child, required this.until});
+  final Widget child;
+
+  /// Shown in its place, usually a plain colour.
+  final Widget until;
+
+  @override
+  State<AfterOpening> createState() => _AfterOpeningState();
+}
+
+class _AfterOpeningState extends State<AfterOpening> {
+  Animation<double>? _route;
+  bool _open = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_open || _route != null) return;
+    final route = ModalRoute.of(context), a = route?.animation;
+    // A new page is laid out once out of sight, and says it is open then
+    if (a == null || a.isCompleted && !route!.offstage) {
+      _open = true;
+    } else {
+      _route = a..addStatusListener(_moved);
+    }
+  }
+
+  void _moved(AnimationStatus s) {
+    if (s != AnimationStatus.completed) return;
+    _route!.removeStatusListener(_moved);
+    if (mounted) setState(() => _open = true);
+  }
+
+  @override
+  void dispose() {
+    _route?.removeStatusListener(_moved);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _open ? widget.child : widget.until;
+}
