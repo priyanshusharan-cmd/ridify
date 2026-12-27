@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
@@ -9,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'map_store_io.dart' if (dart.library.js_interop) 'map_store_web.dart';
 import 'tokens.dart';
 
 // Ridify draws its own map: pale land, white roads, a few place names.
@@ -121,13 +120,18 @@ class _Reader {
 }
 
 @visibleForTesting
-({double extent, List<Float32List> lines, List<int> kinds, List<(String, double, double, double, double, double)> names})
+({
+  double extent,
+  List<Float32List> lines,
+  List<int> kinds,
+  List<(String, double, double, double, double, double)> names,
+})
 readMapPiece(Uint8List bytes, int z, int x, int y) => _read(bytes, z, x, y);
 
+_Raw _readPiece((Uint8List, int, int, int) p) => _read(p.$1, p.$2, p.$3, p.$4);
+
 _Raw _read(Uint8List bytes, int z, int x, int y) {
-  final data = bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b
-      ? Uint8List.fromList(gzip.decode(bytes))
-      : bytes;
+  final data = bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b ? MapStore.unzip(bytes) : bytes;
   final lines = <Float32List>[], kinds = <int>[], names = <(String, double, double, double, double, double)>[];
   final seen = <String>{};
   var size = 4096.0;
@@ -313,7 +317,8 @@ class RoadData {
   static final RoadData instance = RoadData._();
 
   static const _info = 'https://tiles.openfreemap.org/planet';
-  static const _agent = {'User-Agent': 'Ridify/2.0 (ridify.onrender.com)'};
+  // A browser says who it is by itself, and doesn't let a page change it
+  static const _agent = kIsWeb ? null : {'User-Agent': 'Ridify/2.0 (ridify.onrender.com)'};
   static const _saved = 'map_source';
   static const _deepest = 14, _keep = Duration(days: 30);
 
@@ -373,7 +378,7 @@ class RoadData {
   Future<_Shapes> _fetch((int, int, int) key) async {
     final (z, x, y) = key;
     final bytes = await _bytes(z, x, y);
-    final raw = await Isolate.run(() => _read(bytes, z, x, y));
+    final raw = await compute(_readPiece, (bytes, z, x, y));
     final areas = [for (var i = 0; i < _firstRoad; i++) Path()..fillType = PathFillType.evenOdd];
     final roads = [for (var i = 0; i < _roadKinds; i++) <_Line>[]];
     for (final (n, p) in raw.lines.indexed) {
@@ -393,27 +398,16 @@ class RoadData {
   }
 
   Future<Uint8List> _bytes(int z, int x, int y) async {
-    final file = File('${Directory.systemTemp.path}/ridify_map/$z-$x-$y');
-    Uint8List? old;
-    try {
-      final at = await file.stat();
-      if (at.type == FileSystemEntityType.file) {
-        old = await file.readAsBytes();
-        if (DateTime.now().difference(at.modified) < _keep) return old;
-      }
-    } catch (_) {
-      // Not saved, or cleaned up by the phone
-    }
+    final name = '$z-$x-$y', old = await MapStore.read(name);
+    if (old != null && DateTime.now().difference(old.$2) < _keep) return old.$1;
     try {
       final url = _address!.replaceAll('{z}', '$z').replaceAll('{x}', '$x').replaceAll('{y}', '$y');
       final res = await _client.get(Uri.parse(url), headers: _agent).timeout(const Duration(seconds: 15));
-      if (res.statusCode != 200) throw HttpException('Map piece $z/$x/$y: ${res.statusCode}');
-      unawaited(
-        file.parent.create(recursive: true).then((_) => file.writeAsBytes(res.bodyBytes)).then((_) {}, onError: (_) {}),
-      );
+      if (res.statusCode != 200) throw http.ClientException('Map piece $z/$x/$y: ${res.statusCode}');
+      unawaited(MapStore.write(name, res.bodyBytes));
       return res.bodyBytes;
     } catch (_) {
-      if (old != null) return old; // an old map is better than none
+      if (old != null) return old.$1; // an old map is better than none
       rethrow;
     }
   }

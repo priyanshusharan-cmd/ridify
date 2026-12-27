@@ -61,6 +61,15 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   Future<void>? _loading;
   Ticker? _ticker;
 
+  /// Counts the times the film was put to sleep, so that a hand-over can tell
+  /// it was interrupted.
+  int _cuts = 0;
+
+  /// Where the film was when it last moved, and when that was.
+  double _seenAt = -1;
+  Duration _seenWhen = Duration.zero;
+  int _nudges = 0;
+
   bool get ready => _drive != null && _state != Drive.still && _state != Drive.loading;
   VideoPlayerController? get drive => _drive;
   VideoPlayerController? get stop => _stop;
@@ -174,6 +183,7 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   void _wakeOrSleep() {
     if (_drive == null || _state == Drive.still) return;
     if (_off) {
+      _cuts++;
       _ticker?.stop();
       _drive!.pause();
       _stop?.pause();
@@ -195,7 +205,9 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
       _become(Drive.leaving);
       _play(_stop!);
       // The drive waits where it would take over, in case the answer is slow
-      unawaited(_drive!.seekTo(_ms(_loop + _road(_at) - _lead)));
+      unawaited(_drive!.seekTo(_ms((_road(_at) - _lead) % _loop)));
+    } else if (_state == Drive.driving && !_drive!.value.isPlaying) {
+      _play(_drive!);
     }
     _follow();
   }
@@ -220,18 +232,57 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
     if (_drive == null || _stop == null || _state == Drive.still || _off) return;
     final needed =
         _state == Drive.braking || _state == Drive.leaving || (_state == Drive.driving && _wantRest && _busy == 0);
-    _ticker ??= Ticker((_) => _look());
-    if (needed && !_ticker!.isActive) _ticker!.start();
+    _ticker ??= Ticker(_look);
+    if (needed && !_ticker!.isActive) {
+      _seenWhen = Duration.zero;
+      _seenAt = -1;
+      _ticker!.start();
+    }
     if (!needed && _ticker!.isActive) _ticker!.stop();
   }
 
   bool _looking = false;
   bool _joining = false;
 
-  Future<void> _look() async {
+  /// A film that stands still although it should be running gets started again:
+  /// the phone may have stopped it without a word. If that doesn't help, the car
+  /// simply counts as parked, so the next pull can set it off.
+  Future<bool> _stuck(Duration now) async {
+    final film = _state == Drive.driving ? _drive! : _stop!, at = await _time(film);
+    if ((at - _seenAt).abs() > .001) {
+      _seenAt = at;
+      _seenWhen = now;
+      _nudges = 0;
+      return false;
+    }
+    if (now - _seenWhen < const Duration(milliseconds: 350)) return false;
+    _seenWhen = now;
+    if (_off) return true;
+    if (_nudges++ < 4) {
+      debugPrint('Film: stood still while ${_state.name}, starting it again');
+      await film.pause();
+      await film.play();
+      return true;
+    }
+    _nudges = 0;
+    if (_state == Drive.driving) return true;
+    if (_state == Drive.braking) _at = (_at + 1) % _legs;
+    await _stop!.pause();
+    await _stop!.seekTo(_ms(_at * _leg + _still - .03));
+    _showStop = true;
+    _become(Drive.resting);
+    return true;
+  }
+
+  Future<void> _look(Duration now) async {
     if (_looking || _joining) return;
     _looking = true;
     try {
+      if (_state == Drive.braking && await _time(_stop!) >= (_at + 1) * _leg - .02) {
+        // At the end of its road, where standing still is right
+      } else if (await _stuck(now)) {
+        return;
+      }
       switch (_state) {
         case Drive.driving:
           if (!_wantRest || _busy > 0) {
@@ -276,7 +327,8 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  static Future<double> _time(VideoPlayerController v) async => (await v.position ?? Duration.zero).inMicroseconds / 1e6;
+  static Future<double> _time(VideoPlayerController v) async =>
+      (await v.position ?? Duration.zero).inMicroseconds / 1e6;
 
   /// Hands over from one shot to the other at the blink where both show the
   /// same road.
@@ -287,7 +339,16 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   /// out by then that the answer is in: the car simply brakes instead.
   Future<void> _join({required bool toStop}) async {
     _joining = true;
-    final from = toStop ? _drive! : _stop!, to = toStop ? _stop! : _drive!;
+    final cuts = _cuts, from = toStop ? _drive! : _stop!, to = toStop ? _stop! : _drive!;
+    bool interrupted() => _off || _cuts != cuts;
+    // Both films were paused half way through. Forget about it and carry on
+    // with the first one; the hand-over is tried again from there.
+    Future<void> callOff() async {
+      await to.pause();
+      _aim = null;
+      await _play(from);
+    }
+
     // How far the clock of the drive is from that of the stops
     final gap = _road(_at) - (_at * _leg + _full), sign = toStop ? 1 : -1;
     try {
@@ -311,6 +372,7 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
           await Future<void>.delayed(const Duration(milliseconds: 120));
           await to.setPlaybackSpeed(1);
         }
+        if (interrupted()) return await callOff();
         d = await off();
       }
       if (toStop && d.abs() > .07) {
@@ -320,6 +382,7 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
       }
       final left = await spare();
       if (left > 0) await Future<void>.delayed(_ms(left));
+      if (interrupted()) return await callOff();
       if (!toStop && !_goOn) {
         _state = Drive.braking;
         await to.pause();
@@ -333,6 +396,7 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
       await from.pause();
     } finally {
       _joining = false;
+      _seenAt = -1;
     }
   }
 }
