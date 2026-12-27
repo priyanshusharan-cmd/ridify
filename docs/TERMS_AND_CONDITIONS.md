@@ -1,6 +1,6 @@
 # Ridify terms and conditions
 
-_Last updated: 23 December 2026_
+_Last updated: 27 December 2026_
 
 These are the rules for using Ridify. They are written to be read.
 
@@ -65,7 +65,7 @@ You agree not to:
 
 - break the law or violate someone’s rights with it,
 - attack, overload or try to get around the protection of the hosted version,
-- send automated requests that make it slower for others,
+- use bots, scrapers or scripts on the hosted version, or collect data from it in bulk, without written permission,
 - upload malware, or content that you have no right to share,
 - pretend to be someone else, or claim that the makers endorse you.
 
