@@ -77,7 +77,7 @@ What you enter or upload stays yours. You allow it to be processed as far as tha
 
 ## 7. The code and its license
 
-The source code is copyright © 2026 Priyanshu Sharan, with [all rights reserved](../LICENSE). You may view it and run it on your own computer to learn from it. You may not reuse, share or sell it, or present it as your own work, without written permission. The license sets out the full rules. These terms cover the use of the published app and the hosted version. Libraries, fonts, data and images from others keep their own licenses. The name Ridify and its logo may not be used without permission.
+The source code is copyright © 2026 Priyanshu Sharan, with [all rights reserved](../LICENSE.md). You may view it and run it on your own computer to learn from it. You may not reuse, share or sell it, or present it as your own work, without written permission. The license sets out the full rules. These terms cover the use of the published app and the hosted version. Libraries, fonts, data and images from others keep their own licenses. The name Ridify and its logo may not be used without permission.
 
 ## 8. Other services
 

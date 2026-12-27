@@ -4,18 +4,18 @@
 
 <br/>
 
-[![Live Demo](https://img.shields.io/badge/LIVE_DEMO-ridify.onrender.com-000000?style=for-the-badge&logo=render&logoColor=white&labelColor=1E1E1E)](https://ridify.onrender.com)
-[![Watch Demo](https://img.shields.io/badge/WATCH-video_demo-000000?style=for-the-badge&logo=youtube&logoColor=white&labelColor=1E1E1E)](#-see-it-in-action)
-[![User Manual](https://img.shields.io/badge/READ-user_manual-000000?style=for-the-badge&logo=readthedocs&logoColor=white&labelColor=1E1E1E)](USER_MANUAL.md)
-[![Download](https://img.shields.io/github/v/release/priyanshusharan-cmd/ridify?style=for-the-badge&label=DOWNLOAD&logo=android&logoColor=white&labelColor=1E1E1E&color=000000)](#-download)
+[![Live Demo](assets/badges/live-demo.svg)](https://ridify.onrender.com)
+[![Watch Demo](assets/badges/watch-demo.svg)](#-see-it-in-action)
+[![User Manual](assets/badges/user-manual.svg)](USER_MANUAL.md)
+[![Download](assets/badges/download.svg)](#-download)
 
-[![Flutter](https://img.shields.io/badge/Flutter-3.x-000000?style=flat-square&logo=flutter&logoColor=white&labelColor=1E1E1E)](https://flutter.dev)
-[![Dart](https://img.shields.io/badge/Dart-3.11-000000?style=flat-square&logo=dart&logoColor=white&labelColor=1E1E1E)](https://dart.dev)
-[![Node.js](https://img.shields.io/badge/Node.js-20+-000000?style=flat-square&logo=nodedotjs&logoColor=white&labelColor=1E1E1E)](https://nodejs.org)
-[![Express](https://img.shields.io/badge/Express-5-000000?style=flat-square&logo=express&logoColor=white&labelColor=1E1E1E)](https://expressjs.com)
-[![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose_9-000000?style=flat-square&logo=mongodb&logoColor=white&labelColor=1E1E1E)](https://www.mongodb.com)
-[![Socket.IO](https://img.shields.io/badge/Socket.IO-4.8-000000?style=flat-square&logo=socketdotio&logoColor=white&labelColor=1E1E1E)](https://socket.io)
-[![License: All Rights Reserved](https://img.shields.io/badge/License-All_Rights_Reserved-000000?style=flat-square&labelColor=1E1E1E)](LICENSE)
+[![Flutter](assets/badges/flutter.svg)](https://flutter.dev)
+[![Dart](assets/badges/dart.svg)](https://dart.dev)
+[![Node.js](assets/badges/nodejs.svg)](https://nodejs.org)
+[![Express](assets/badges/express.svg)](https://expressjs.com)
+[![MongoDB](assets/badges/mongodb.svg)](https://www.mongodb.com)
+[![Socket.IO](assets/badges/socketio.svg)](https://socket.io)
+[![License: All Rights Reserved](assets/badges/license.svg)](LICENSE.md)
 
 **[Features](#-features)** &nbsp;·&nbsp; **[Architecture](#-architecture)** &nbsp;·&nbsp; **[How it works](#-how-it-works)** &nbsp;·&nbsp; **[Tech stack](#-tech-stack)** &nbsp;·&nbsp; **[Download](#-download)** &nbsp;·&nbsp; **[Getting started](#-getting-started)** &nbsp;·&nbsp; **[Screenshots](#-screenshots)** &nbsp;·&nbsp; **[User manual](USER_MANUAL.md)**
 
@@ -697,7 +697,7 @@ Every screen of version 2.0 on an **iPhone 18 Pro**, in full resolution. Expand 
 
 ## 📄 License
 
-Copyright © 2026 Priyanshu Sharan. **All rights reserved.** The app is free to use. You may view the code and run it on your own computer to learn from it, but you may not reuse it, share copies of it or present it as your own work without written permission. See [LICENSE](LICENSE).
+Copyright © 2026 Priyanshu Sharan. **All rights reserved.** The app is free to use. You may view the code and run it on your own computer to learn from it, but you may not reuse it, share copies of it or present it as your own work without written permission. See [LICENSE](LICENSE.md).
 
 <br/>
 
@@ -709,8 +709,8 @@ Copyright © 2026 Priyanshu Sharan. **All rights reserved.** The app is free to 
 
 Crafted with ❤️ by **Priyanshu Sharan**
 
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-Priyanshu_Sharan-000000?style=for-the-badge&logo=linkedin&logoColor=white&labelColor=1E1E1E)](https://www.linkedin.com/in/priyanshusharan/)
-[![GitHub](https://img.shields.io/badge/GitHub-priyanshusharan--cmd-000000?style=for-the-badge&logo=github&logoColor=white&labelColor=1E1E1E)](https://github.com/priyanshusharan-cmd)
+[![LinkedIn](assets/badges/linkedin.svg)](https://www.linkedin.com/in/priyanshusharan/)
+[![GitHub](assets/badges/github.svg)](https://github.com/priyanshusharan-cmd)
 
 <sub>If Ridify helped or inspired you, a ⭐ on the repo means a lot.</sub>
 

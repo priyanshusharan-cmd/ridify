@@ -4,9 +4,9 @@
 
 <br/>
 
-[![Back to README](https://img.shields.io/badge/←_BACK_TO-README-000000?style=for-the-badge&logo=github&logoColor=white&labelColor=1E1E1E)](README.md)
-[![Live Demo](https://img.shields.io/badge/LIVE_DEMO-ridify.onrender.com-000000?style=for-the-badge&logo=render&logoColor=white&labelColor=1E1E1E)](https://ridify.onrender.com)
-[![Version](https://img.shields.io/badge/MANUAL-v2.0_·_December_2026-000000?style=for-the-badge&labelColor=1E1E1E)](#appendix-i-version-history)
+[![Back to README](assets/badges/back-to-readme.svg)](README.md)
+[![Live Demo](assets/badges/live-demo.svg)](https://ridify.onrender.com)
+[![Version](assets/badges/manual-version.svg)](#appendix-i-version-history)
 
 **Ridify — Comprehensive User Manual** · Version 2.0 · December 2026<br/>
 <sub>Real-time peer-to-peer ride-sharing & cost-splitting — built for everyone.</sub>
@@ -2108,7 +2108,7 @@ If you encounter any issues not covered in this manual:
 
 ### 40.2 Contributing
 
-Ridify is not open-source software. All rights are reserved. You may view the code and run it on your own computer to learn from it, but you may not reuse it, share copies of it or present it as your own work without written permission. Bug reports, ideas and pull requests are welcome on GitHub. The [LICENSE](LICENSE) explains the terms for contributions.
+Ridify is not open-source software. All rights are reserved. You may view the code and run it on your own computer to learn from it, but you may not reuse it, share copies of it or present it as your own work without written permission. Bug reports, ideas and pull requests are welcome on GitHub. The [LICENSE](LICENSE.md) explains the terms for contributions.
 
 <p align="right"><sub><a href="#table-of-contents">↑ Back to contents</a></sub></p>
 
@@ -2534,9 +2534,9 @@ The current version of Ridify uses English for all user-facing text. The Flutter
 
 Crafted with ❤️ by **Priyanshu Sharan**
 
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-Priyanshu_Sharan-000000?style=for-the-badge&logo=linkedin&logoColor=white&labelColor=1E1E1E)](https://www.linkedin.com/in/priyanshusharan/)
-[![README](https://img.shields.io/badge/←_BACK_TO-README-000000?style=for-the-badge&logo=github&logoColor=white&labelColor=1E1E1E)](README.md)
+[![LinkedIn](assets/badges/linkedin.svg)](https://www.linkedin.com/in/priyanshusharan/)
+[![README](assets/badges/back-to-readme.svg)](README.md)
 
-<sub>© 2026 Priyanshu Sharan. All rights reserved. See the [LICENSE](LICENSE) file for details.</sub>
+<sub>© 2026 Priyanshu Sharan. All rights reserved. See the [LICENSE](LICENSE.md) file for details.</sub>
 
 </div>
