@@ -348,7 +348,11 @@ class _RFieldState extends State<RField> {
                       onChanged: widget.onChanged,
                       onSubmitted: widget.onSubmitted,
                       onEditingComplete: widget.next?.requestFocus,
-                      onTapOutside: (_) => _focus.unfocus(),
+                      // When the finger lifts, not when it lands: closing the keyboard
+                      // moves the form, and the button would slip away from under it.
+                      // Another field that was tapped keeps the keyboard open.
+                      onTapOutside: (_) {},
+                      onTapUpOutside: (_) => Future(() => mounted && _focus.hasPrimaryFocus ? _focus.unfocus() : null),
                       autocorrect: !widget.hidden && widget.keyboard != TextInputType.emailAddress,
                       // The phone's own font for the dots: ours draws them square
                       style: T
@@ -515,8 +519,7 @@ class Chips<V> extends StatelessWidget {
   }
 }
 
-/// Minus, a number, plus. Holding a button keeps counting. With [onValue] the
-/// number can be tapped to type it.
+/// Minus, a number, plus. Holding a button keeps counting.
 class Stepper2 extends StatelessWidget {
   const Stepper2({
     super.key,
@@ -524,22 +527,16 @@ class Stepper2 extends StatelessWidget {
     required this.onLess,
     required this.onMore,
     this.name = 'seats',
-    this.width = 40,
-    this.onValue,
-    this.faint = false,
   });
   final String value;
   final VoidCallback? onLess;
   final VoidCallback? onMore;
-  final VoidCallback? onValue;
   final String name;
-  final double width;
-  final bool faint;
 
   @override
   Widget build(BuildContext context) {
     final number = SizedBox(
-      width: width,
+      width: 40,
       height: 48,
       child: Center(
         child: FittedBox(
@@ -547,7 +544,7 @@ class Stepper2 extends StatelessWidget {
           child: Text(
             value,
             textAlign: TextAlign.center,
-            style: T.figure(26, color: faint ? context.c.sub : context.c.ink),
+            style: T.figure(26, color: context.c.ink),
           ),
         ),
       ),
@@ -556,7 +553,7 @@ class Stepper2 extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _HoldButton(Ic.minus, label: 'Fewer $name', onStep: onLess),
-        onValue == null ? number : Pressable(onTap: onValue, label: '$value, type $name', child: number),
+        number,
         _HoldButton(Ic.plus, label: 'More $name', onStep: onMore),
       ],
     );

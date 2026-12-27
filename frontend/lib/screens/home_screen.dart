@@ -515,7 +515,13 @@ class _TabStackState extends State<_TabStack> with SingleTickerProviderStateMixi
                   excluding: i != at,
                   child: FadeTransition(
                     opacity: from == null || i != top ? const AlwaysStoppedAnimation(1) : (i == at ? _in : _out),
-                    child: i == 0 ? widget.pages[i] : ColoredBox(color: context.c.bg, child: widget.pages[i]),
+                    child: i == 0
+                        ? widget.pages[i]
+                        // A screen reader shouldn't find the mountains behind it
+                        : BlockSemantics(
+                            blocking: i == at,
+                            child: ColoredBox(color: context.c.bg, child: widget.pages[i]),
+                          ),
                   ),
                 ),
               ),

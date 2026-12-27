@@ -357,8 +357,8 @@ class _ClockFaceState extends State<ClockFace> with TickerProviderStateMixin {
           slider: true,
           onIncrease: () => _nudge(1),
           onDecrease: () => _nudge(-1),
-          increasedValue: '',
-          decreasedValue: '',
+          increasedValue: _after(1),
+          decreasedValue: _after(-1),
           child: LayoutBuilder(
             builder: (context, box) {
               final side = math.min(box.maxWidth, 244.0);
@@ -392,6 +392,13 @@ class _ClockFaceState extends State<ClockFace> with TickerProviderStateMixin {
         ),
       ],
     );
+  }
+
+  /// What one step more or less would be, for a screen reader.
+  String _after(int by) {
+    if (_minutes) return '${(widget.minute + by * widget.step) % 60}';
+    final h = (widget.hour + by) % 12;
+    return '${h == 0 ? 12 : h}';
   }
 
   void _nudge(int by) {

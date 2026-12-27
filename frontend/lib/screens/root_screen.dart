@@ -99,7 +99,9 @@ class _Pose {
 }
 
 class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateMixin {
-  late final _move = AnimationController(vsync: this, duration: Motion.opening, value: 1);
+  late final _move = AnimationController(vsync: this, duration: Motion.opening, value: 1)
+    // The form goes for good once it is out of sight
+    ..addStatusListener((s) => s.isCompleted && _stage == Stage.home && mounted ? setState(() {}) : null);
   Stage _stage = Stage.splash;
   Stage _from = Stage.splash;
   Account? _account;
@@ -276,6 +278,7 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
                 // Its letters are ready then, and it can slide up without a hitch.
                 if (_warm && MountainFilm.instance.ready)
                   Positioned.fill(
+                    key: const ValueKey('warm'),
                     child: ExcludeSemantics(
                       child: ExcludeFocus(
                         child: MediaQuery(
@@ -286,6 +289,7 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
                     ),
                   ),
                 Positioned.fill(
+                  key: const ValueKey('film'),
                   child: AnimatedBuilder(
                     animation: Listenable.merge([_move, _shift]),
                     builder: (context, _) {
@@ -347,9 +351,11 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
                 if (_stage == Stage.login ||
                     _stage == Stage.signup ||
                     (_from != Stage.splash && _from != Stage.home && _move.isAnimating))
+                  // The keys sit on the outside: these come and go, and without
+                  // them home would be taken for the form and start all over
                   Positioned.fill(
+                    key: const ValueKey('auth'),
                     child: AuthForm(
-                      key: const ValueKey('auth'),
                       signup: signup,
                       leaving: _stage == Stage.home,
                       lift: lift,
@@ -359,8 +365,8 @@ class _RootScreenState extends State<RootScreen> with SingleTickerProviderStateM
                   ),
                 if (_stage == Stage.home && _account != null)
                   Positioned.fill(
+                    key: ValueKey(_account!.email),
                     child: HomeScreen(
-                      key: ValueKey(_account!.email),
                       account: _account!,
                       shift: _shift,
                       late: _from == Stage.splash

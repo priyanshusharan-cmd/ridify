@@ -38,7 +38,7 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
   static double _road(int i) => i + .55;
 
   /// How long before full speed the other film starts, out of sight.
-  static const _lead = .42;
+  static const _lead = .5;
 
   /// The leg the car is on, or will take next.
   int _at = 0;
@@ -298,15 +298,27 @@ class MountainFilm extends ChangeNotifier with WidgetsBindingObserver {
         return (pair[0] - sign * gap - pair[1] + _loop / 2) % _loop - _loop / 2;
       }
 
+      Future<double> spare() async => _at * _leg + _full + .03 - await _time(_stop!);
       var d = await off();
-      if (d.abs() > .012 && d.abs() < .25) {
-        const nudge = .14;
-        await to.setPlaybackSpeed((1 + d / nudge).clamp(.35, 2.0));
-        await Future<void>.delayed(const Duration(milliseconds: 140));
-        await to.setPlaybackSpeed(1);
+      for (var i = 0; i < 4 && d.abs() > .012 && await spare() > .16; i++) {
+        if (d.abs() >= .25) {
+          // Too far to catch up by hurrying: jump there
+          await to.seekTo(_ms(await _time(to) + d));
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        } else {
+          const nudge = .12;
+          await to.setPlaybackSpeed((1 + d / nudge).clamp(.35, 2.0));
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          await to.setPlaybackSpeed(1);
+        }
         d = await off();
       }
-      final now = await _time(_stop!), left = _at * _leg + _full + .03 - now;
+      if (toStop && d.abs() > .07) {
+        // A visible jump would be worse than a second more on the road
+        await to.pause();
+        return;
+      }
+      final left = await spare();
       if (left > 0) await Future<void>.delayed(_ms(left));
       if (!toStop && !_goOn) {
         _state = Drive.braking;

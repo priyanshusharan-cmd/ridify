@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ridify/core/feature_flags.dart';
+import 'package:ridify/core/socket_service.dart';
 import 'package:ridify/main.dart';
 import 'package:ridify/ui/toast.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -39,6 +40,53 @@ void main() {
       expect(tester.takeException(), isNull);
       await close(tester);
     }, () => MockClient((_) async => http.Response('{}', 200)));
+  });
+
+  testWidgets('after logging in, the keyboard does not throw you back to Home', (tester) async {
+    await http.runWithClient(
+      () async {
+        await start(tester);
+        await settle(tester, 40);
+        await tester.enterText(find.byType(TextField).first, 'me@test.in');
+        await tester.enterText(find.byType(TextField).at(1), 'long-enough');
+        await tester.tap(find.text('Log in'));
+        await settle(tester, 30);
+        expect(find.text('Where to?'), findsOneWidget);
+        await tester.tap(find.text('Account'));
+        await settle(tester);
+        // Only the page in front is there for a screen reader
+        final semantics = tester.ensureSemantics();
+        await settle(tester, 2);
+        expect(find.semantics.byLabel('Ridify'), findsNothing);
+        expect(find.semantics.byLabel('Home'), findsOneWidget);
+        semantics.dispose();
+        await tester.tap(find.text('Name'));
+        await settle(tester);
+        await tester.enterText(find.byType(TextField).last, 'Someone New');
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        await settle(tester);
+        expect(find.text('Someone New'), findsOneWidget);
+        expect(find.text('Delete account'), findsOneWidget); // still the Account page behind
+        expect(find.text('Where to?'), findsNothing);
+        await close(tester);
+        SocketService().dispose();
+        await tester.pump(const Duration(seconds: 25));
+      },
+      () => MockClient((req) async {
+        if (req.url.path.endsWith('/login')) {
+          return reply({
+            'token': 'a',
+            'accessToken': 'a',
+            'refreshToken': 'b',
+            'email': 'me@test.in',
+            'name': 'Me',
+            'user': {'email': 'me@test.in', 'name': 'Me', 'age': '19'},
+          });
+        }
+        if (req.url.path.endsWith('/rides')) return reply([]);
+        return reply({'email': 'me@test.in', 'name': 'Me', 'age': '19'});
+      }),
+    );
   });
 
   testWidgets('after a typo the right address can get a code at once', (tester) async {

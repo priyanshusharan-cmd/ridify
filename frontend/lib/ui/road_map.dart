@@ -363,7 +363,11 @@ class RoadData {
       _memory[key] = has; // used last
       return Future.value(has);
     }
-    return _coming[key] ??= _fetch(key).whenComplete(() => _coming.remove(key));
+    return _coming[key] ??= _fetch(key).whenComplete(() {
+      // Without giving it back: remove returns this very future, which would
+      // then wait for itself for ever
+      _coming.remove(key);
+    });
   }
 
   Future<_Shapes> _fetch((int, int, int) key) async {
@@ -507,7 +511,8 @@ class _Square extends ImageProvider<_Square> {
       picture.dispose();
       return ImageInfo(image: image, scale: density);
     } finally {
-      done.complete();
+      // Never two squares in one frame, or dragging the map would stutter
+      Timer(const Duration(milliseconds: 12), done.complete);
     }
   }
 

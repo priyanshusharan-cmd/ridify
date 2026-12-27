@@ -618,7 +618,8 @@ class _SearchState extends State<_Search> {
               onChanged: _typed,
               autocorrect: false,
               textInputAction: TextInputAction.search,
-              onTapOutside: (_) => FocusScope.of(context).unfocus(),
+              onTapOutside: (_) {},
+              onTapUpOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
               style: T.of(17, 550, color: c.ink),
               decoration: InputDecoration(
                 isCollapsed: true,

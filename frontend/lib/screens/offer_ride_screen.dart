@@ -284,28 +284,33 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
                                 ),
                               ),
                               const Line(),
-                              _Amount(
-                                title: 'Price per seat',
-                                below: Text(
-                                  _price == 0
-                                      ? 'What each rider pays'
-                                      : _seats == 1
-                                      ? '${rupees(all)} for one rider'
-                                      : '${rupees(all)} if all $_seats fill',
-                                  style: T.small.copyWith(color: c.sub),
-                                ),
-                                child: Stepper2(
-                                  name: 'rupees',
-                                  width: 76,
-                                  faint: _price == 0,
-                                  value: rupees(_price),
-                                  onValue: _typePrice,
-                                  onLess: _price > 0
-                                      ? () => setState(() => _price = (_price - 10).clamp(0, kMaxPriceRupees))
-                                      : null,
-                                  onMore: _price < kMaxPriceRupees
-                                      ? () => setState(() => _price = (_price + 10).clamp(0, kMaxPriceRupees))
-                                      : null,
+                              Pressable(
+                                onTap: _typePrice,
+                                scale: .985,
+                                label: _price == 0
+                                    ? 'Price per seat, not set'
+                                    : 'Price per seat, ${rupees(_price)}, change',
+                                child: _Amount(
+                                  title: 'Price per seat',
+                                  below: Text(
+                                    _price == 0
+                                        ? 'What each rider pays'
+                                        : _seats == 1
+                                        ? '${rupees(all)} for one rider'
+                                        : '${rupees(all)} if all $_seats fill',
+                                    style: T.small.copyWith(color: c.sub),
+                                  ),
+                                  child: AnimatedContainer(
+                                    duration: Motion.fast,
+                                    height: 48,
+                                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(color: c.soft, borderRadius: BorderRadius.circular(24)),
+                                    child: Text(
+                                      _price == 0 ? 'Set price' : rupees(_price),
+                                      style: _price == 0 ? T.of(16, 700, color: c.ink) : T.figure(24, color: c.ink),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],
